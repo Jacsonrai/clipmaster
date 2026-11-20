@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI YouTube Clip Selection Engine</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="app-header">
+            <div class="header-content">
+                <div class="logo-area">
+                    <span class="logo-icon">🎬</span>
+                    <div>
+                        <h1>AI Clip Selection Engine</h1>
+                        <p class="subtitle">Personal YouTube Shorts moment identifier powered by faster-whisper & Qwen</p>
+                    </div>
+                </div>
+                <div id="system-status-badge" class="status-badge checking">
+                    <span class="status-dot"></span> <span id="status-text">Checking system...</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Input Section -->
+        <section class="card input-card">
+            <form id="analyze-form" class="url-input-form">
+                <div class="input-group">
+                    <label for="youtube-url">YouTube Video URL</label>
+                    <div class="input-with-button">
+                        <input 
+                            type="text" 
+                            id="youtube-url" 
+                            placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..." 
+                            required
+                            autocomplete="off"
+                        >
+                        <button type="submit" id="analyze-btn" class="btn btn-primary">
+                            <span class="btn-text">Analyze Video</span>
+                            <span class="spinner hidden" id="analyze-spinner"></span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Advanced Settings Toggle -->
+                <details class="settings-accordion">
+                    <summary>⚙️ Analysis Settings (Duration & Model)</summary>
+                    <div class="settings-grid">
+                        <div class="setting-item">
+                            <label for="min-duration">Min Duration (s)</label>
+                            <input type="number" id="min-duration" value="20" min="10" max="60" step="5">
+                        </div>
+                        <div class="setting-item">
+                            <label for="pref-min-duration">Pref Min (s)</label>
+                            <input type="number" id="pref-min-duration" value="30" min="15" max="60" step="5">
+                        </div>
+                        <div class="setting-item">
+                            <label for="pref-max-duration">Pref Max (s)</label>
+                            <input type="number" id="pref-max-duration" value="60" min="30" max="90" step="5">
+                        </div>
+                        <div class="setting-item">
+                            <label for="max-duration">Max Duration (s)</label>
+                            <input type="number" id="max-duration" value="90" min="60" max="180" step="5">
+                        </div>
+                        <div class="setting-item">
+                            <label for="model-name">Ollama Model</label>
+                            <input type="text" id="model-name" value="qwen2.5:0.5b" placeholder="qwen2.5:0.5b or qwen3">
+                        </div>
+                    </div>
+                </details>
+            </form>
+
+            <!-- Progress tracker with live activity log -->
+            <div id="progress-container" class="progress-box hidden">
+                <div class="progress-header">
+                    <div class="progress-status-title">
+                        <span class="pulsing-dot"></span>
+                        <span id="progress-stage-title">Initializing...</span>
+                    </div>
+                    <span id="progress-percent">0%</span>
+                </div>
+                <div class="progress-bar-bg">
+                    <div id="progress-bar-fill" class="progress-bar-fill" style="width: 0%;"></div>
+                </div>
+                <p id="progress-detail" class="progress-detail">Starting video pipeline...</p>
+
+                <!-- Live Activity Console -->
+                <div class="activity-log-section">
+                    <div class="activity-log-header">
+                        <span>📟 Live Pipeline Activity:</span>
+                        <span id="log-count" class="log-count-tag">0 events</span>
+                    </div>
+                    <div id="activity-log-box" class="activity-log-box">
+                        <!-- Populated in real-time by app.js -->
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Video Metadata Banner -->
+        <section id="video-meta-section" class="card video-meta-card hidden">
+            <div class="meta-layout">
+                <img id="video-thumb" class="video-thumb" src="" alt="Video thumbnail">
+                <div class="meta-details">
+                    <h2 id="video-title" class="video-title"></h2>
+                    <div class="meta-tags">
+                        <span id="video-duration-badge" class="meta-badge">⏱️ Duration: 0:00</span>
+                        <span id="video-channel-badge" class="meta-badge">👤 Channel: Unknown</span>
+                        <span id="video-clips-count-badge" class="meta-badge clips-badge">✨ 0 Clips Suggested</span>
+                    </div>
+                    <div class="meta-actions">
+                        <button id="reanalyze-btn" class="btn btn-secondary btn-sm">🔄 Re-analyze</button>
+                        <button id="view-transcript-btn" class="btn btn-secondary btn-sm">📄 View Transcript</button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Video Preview Section -->
+        <section id="player-section" class="card player-card hidden">
+            <div class="player-header">
+                <h3>📺 Video Preview Player</h3>
+                <span id="player-clip-tag" class="now-playing-tag">Previewing: None</span>
+            </div>
+            <div class="player-wrapper">
+                <div id="yt-player"></div>
+            </div>
+            <div class="player-controls">
+                <button id="play-current-btn" class="btn btn-sm btn-primary">▶ Play Selection</button>
+                <button id="stop-player-btn" class="btn btn-sm btn-secondary">⏸ Pause</button>
+                <button id="export-current-btn" class="btn btn-sm btn-success">📥 Export This Clip MP4</button>
+                <span id="player-time-display" class="time-display">00:00 / 00:00</span>
+            </div>
+        </section>
+
+        <!-- Results Section -->
+        <section id="results-section" class="results-container hidden">
+            <div class="results-header-bar">
+                <div class="results-title-group">
+                    <h2>🎯 Top Suggested Clips for Shorts</h2>
+                    <p class="section-desc">Ranked by AI viral score, hook quality, and standalone context. Preview, edit timestamps, and export directly as Shorts.</p>
+                </div>
+                <div class="results-toolbar">
+                    <div class="sort-control">
+                        <label for="sort-select">Sort by:</label>
+                        <select id="sort-select">
+                            <option value="score">Viral Score (Highest)</option>
+                            <option value="time">Timeline (Start Time)</option>
+                            <option value="duration">Duration (Shortest)</option>
+                        </select>
+                    </div>
+                    <div class="format-control">
+                        <label for="global-format-select">Format:</label>
+                        <select id="global-format-select">
+                            <option value="shorts_vertical">📱 Shorts 9:16 (Blur BG)</option>
+                            <option value="crop_vertical">📱 Shorts 9:16 (Center Crop)</option>
+                            <option value="original">🖥️ Original 16:9</option>
+                        </select>
+                    </div>
+                    <button id="export-selected-btn" class="btn btn-primary">
+                        📦 Export Selected (.ZIP)
+                    </button>
+                    <button id="save-selections-btn" class="btn btn-secondary">
+                        💾 Save
+                    </button>
+                </div>
+            </div>
+
+            <!-- Watermark / Logo Options Bar -->
+            <div class="watermark-card">
+                <div class="watermark-header">
+                    <label class="watermark-toggle-label">
+                        <input type="checkbox" id="enable-logo-checkbox">
+                        <span class="watermark-toggle-text">🏷️ Burn Logo Watermark onto Exported Clips</span>
+                    </label>
+                    <span id="logo-badge" class="badge-subtle hidden">Logo Ready</span>
+                </div>
+
+                <div id="watermark-controls" class="watermark-controls-grid hidden">
+                    <div class="watermark-upload-area">
+                        <input type="file" id="logo-file-input" accept="image/png,image/jpeg,image/webp" class="hidden">
+                        <button type="button" id="upload-logo-btn" class="btn btn-sm btn-secondary">
+                            📁 Choose Logo (PNG/JPG)
+                        </button>
+                        <div id="logo-preview-box" class="logo-preview-box hidden">
+                            <img id="logo-preview-img" src="" alt="Watermark logo preview">
+                            <button type="button" id="remove-logo-btn" class="btn-icon" title="Remove logo">&times;</button>
+                        </div>
+                    </div>
+
+                    <div class="watermark-config-item">
+                        <label for="logo-position-select">Logo Placement:</label>
+                        <select id="logo-position-select">
+                            <option value="top_right" selected>↗️ Top Right (Recommended for Shorts)</option>
+                            <option value="top_left">↖️ Top Left</option>
+                            <option value="bottom_right">↘️ Bottom Right</option>
+                            <option value="bottom_left">↙️ Bottom Left</option>
+                        </select>
+                    </div>
+
+                    <div class="watermark-config-item">
+                        <label for="logo-opacity-select">Opacity:</label>
+                        <select id="logo-opacity-select">
+                            <option value="0.9" selected>90% (Subtle Watermark)</option>
+                            <option value="1.0">100% (Solid)</option>
+                            <option value="0.75">75% (Light)</option>
+                            <option value="0.5">50% (Translucent)</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Clips List Grid -->
+            <div id="clips-list" class="clips-grid">
+                <!-- Dynamically populated by app.js -->
+            </div>
+        </section>
+
+        <!-- Transcript Modal -->
+        <div id="transcript-modal" class="modal hidden">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3>Full Video Transcript</h3>
+                    <button id="close-modal-btn" class="btn-close">&times;</button>
+                </div>
+                <div id="transcript-content" class="modal-body transcript-text-box">
+                    Loading transcript...
+                </div>
+            </div>
+        </div>
+
+        <!-- Export Notification / Modal -->
+        <div id="export-modal" class="modal hidden">
+            <div class="modal-content export-modal-content">
+                <div class="modal-header">
+                    <h3 id="export-modal-title">🎬 Video Clip Export</h3>
+                    <button id="close-export-modal-btn" class="btn-close">&times;</button>
+                </div>
+                <div class="modal-body export-modal-body" id="export-modal-body">
+                    <div id="export-spinner-container" class="export-spinner-wrap">
+                        <span class="spinner-large"></span>
+                        <p id="export-status-message" class="export-status-msg">Rendering clip with FFmpeg...</p>
+                        <p class="export-status-sub">Cutting video and applying Shorts formatting (H.264/AAC)</p>
+                    </div>
+                    <div id="export-success-container" class="export-success-wrap hidden">
+                        <div class="export-icon-large">✅</div>
+                        <h4 id="export-file-title">Your clip is ready!</h4>
+                        <p id="export-file-meta" class="export-file-meta"></p>
+                        <div class="export-modal-actions">
+                            <a id="export-download-link" href="#" class="btn btn-success btn-download">
+                                ⬇️ Download MP4 Video
+                            </a>
+                            <button id="export-done-btn" class="btn btn-secondary">Close</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- YouTube IFrame API -->
+    <script src="https://www.youtube.com/iframe_api"></script>
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

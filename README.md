@@ -141,4 +141,8 @@ http://127.0.0.1:8000
    - 📱 **Shorts 9:16 (Center Crop)**: 1080x1920 center-cropped vertical video
    - 🖥️ **Original 16:9**: Clean trimmed MP4 in original aspect ratio
    - 📦 **One-Click Batch ZIP**: Download all selected clips in a single zip archive.
+10. **Watermark / Channel Logo Overlay**: Upload your custom PNG/JPG logo and burn it directly into the exported clips:
+   - **Corner Placement**: ↗️ Top Right (recommended for Shorts to avoid YouTube UI occlusion), ↖️ Top Left, ↘️ Bottom Right, or ↙️ Bottom Left.
+   - **Customizable Opacity**: 100% (Solid), 85% (Subtle), 75% (Light), or 50% (Translucent).
+   - **Persistent Storage**: Upload once; your logo is saved locally in `storage/uploads/watermark_logo.png` for all future clip downloads.
 # clipmaster

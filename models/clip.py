@@ -1,0 +1,95 @@
+from typing import List, Optional
+from pydantic import BaseModel, Field
+
+
+class TranscriptSegment(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
+class FullTranscript(BaseModel):
+    video_id: str
+    language: str = "en"
+    duration: float
+    segments: List[TranscriptSegment]
+    full_text: str = ""
+
+
+class VideoMetadata(BaseModel):
+    video_id: str
+    url: str
+    title: str
+    duration: float
+    thumbnail: str
+    channel: Optional[str] = None
+    description: Optional[str] = None
+
+
+class RawClipSuggestion(BaseModel):
+    start_time: float
+    end_time: float
+    title: str
+    hook: str
+    description: str
+    viral_score: float = Field(ge=0, le=100)
+    category: str = "General"
+    reason: str
+    opening_quality: float = Field(ge=0, le=10)
+    engagement_quality: float = Field(ge=0, le=10)
+    standalone_quality: float = Field(ge=0, le=10)
+    best_title: Optional[str] = None
+    search_keywords: List[str] = Field(default_factory=list)
+
+
+class ClipItem(RawClipSuggestion):
+    id: str
+    duration: float
+    transcript_text: str = ""
+    selected: bool = False
+
+
+class AnalysisResult(BaseModel):
+    video_id: str
+    metadata: VideoMetadata
+    clips: List[ClipItem]
+    total_clips: int
+    analyzed_at: str
+    model_used: str = "qwen2.5:0.5b"
+    status: str = "completed"
+
+
+class AnalyzeRequest(BaseModel):
+    url: str
+    min_duration: Optional[float] = None
+    max_duration: Optional[float] = None
+    preferred_min: Optional[float] = None
+    preferred_max: Optional[float] = None
+    model_name: Optional[str] = None
+    force_reanalyze: bool = False
+
+
+class SaveSelectionRequest(BaseModel):
+    video_id: str
+    clips: List[ClipItem]
+
+
+class ExportClipRequest(BaseModel):
+    video_id: str
+    clip_id: str
+    start_time: float
+    end_time: float
+    title: Optional[str] = "clip"
+    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "original"
+    use_logo: bool = False
+    logo_position: str = "top_right"  # "top_right", "top_left", "bottom_right", "bottom_left"
+    logo_opacity: float = 0.9
+
+
+class ExportBatchRequest(BaseModel):
+    video_id: str
+    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "original"
+    clip_ids: Optional[List[str]] = None
+    use_logo: bool = False
+    logo_position: str = "top_right"
+    logo_opacity: float = 0.9

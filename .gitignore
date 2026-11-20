@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Virtual environments
+venv/
+.venv/
+env/
+bin/
+
+# Environment variables
+.env
+.env.*
+
+# Generated files
+*.log
+.pytest_cache/
+.mypy_cache/
+
+# Video and audio files
+storage/
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.mp3
+*.wav
+*.webm
+*.part
+
+# Model files
+*.gguf
+*.bin
+*.safetensors
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store

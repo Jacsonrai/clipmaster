@@ -1,0 +1,33 @@
+  Every component in this project has been optimized with CPU-only execution, INT8 quantization, and lightweight models so it runs smoothly on standard laptop hardware.
+  ──────
+  Hardware Requirements
+
+   Component                                                       │ Minimum Requirement (Budget / Older Laptops)                             │ Recommended (Faster Processing)
+  ─────────────────────────────────────────────────────────────────┼──────────────────────────────────────────────────────────────────────────┼─────────────────────────────────────────────────────────────────
+   Processor (CPU)                                                 │ Intel Core i3 / i5 (6th Gen or newer) or AMD Ryzen 3 (with AVX2 support) │ Intel Core i5 / i7 (8th Gen+) or AMD Ryzen 5 / 7 (6+ cores)
+   Memory (RAM)                                                    │ 8 GB RAM                                                                 │ 16 GB RAM
+   Graphics (GPU)                                                  │ None required (Runs 100% on CPU)                                         │ NVIDIA GPU (4GB+ VRAM) (Optional acceleration)
+   Free Disk Space                                                 │ 3 – 5 GB (for models & temporary downloads)                              │ 10 GB+ SSD
+   Operating System                                                │ Linux (Ubuntu, Debian, Mint, Fedora, etc.) or Windows (via WSL2)         │ Linux or macOS / Windows WSL2
+  ──────
+  Why It Works on Standard Laptops
+
+  1. No Dedicated GPU Needed:
+      • Speech transcription runs via faster-whisper using INT8 quantization, which runs on standard CPU threads using AVX2 vector instructions.
+      • Text moment scoring uses Ollama with the compact qwen2.5:0.5b model, which requires only ~800 MB of RAM and runs fast on CPUs.
+  2. Self-Contained Binaries:
+      • FFmpeg and FFprobe binaries are bundled statically inside ./bin/ffmpeg, requiring no root access or complex system dependencies.
+  3. Low Storage & Auto-Cleanup:
+      • Heavy temporary .wav files created during audio transcription are automatically purged after speech recognition finishes to avoid filling up laptop drives.
+  4. Built-in Local Caching:
+      • Once a video is transcribed or analyzed, the results are saved locally in storage/analyses/. Re-opening previously analyzed projects loads in under 1 second with 0% CPU usage.
+
+  ──────
+  Tips for Lower-End Laptops (e.g., 8 GB RAM / Older Dual-Core)
+
+  If you are running on an older or budget laptop with limited resources:
+
+  • Set Whisper to tiny: In config.py:28, change WHISPER_MODEL = "tiny". This reduces Whisper's RAM usage to under ~400 MB and cuts transcription time in half.
+  • Keep Ollama on qwen2.5:0.5b: This is the default setting and only needs ~800 MB RAM.
+
+
