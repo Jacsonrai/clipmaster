@@ -1201,3 +1201,35 @@ input:focus, select:focus {
 @keyframes spin {
     to { transform: rotate(360deg); }
 }
+
+/* Kinetic Visual Hook & Dynamic Captions Card */
+.text-overlay-card {
+    margin-top: 10px;
+    border-color: rgba(250, 204, 21, 0.25);
+}
+
+.text-overlay-header {
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.text-overlay-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 18px;
+    align-items: center;
+}
+
+.hook-custom-input-wrap {
+    flex: 1 1 280px;
+}
+
+.hook-custom-input-wrap input[type="text"] {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-color);
+    background: #141722;
+    color: var(--text-primary);
+    font-size: 0.85rem;
+}

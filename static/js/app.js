@@ -77,6 +77,14 @@ const removeLogoBtn = document.getElementById('remove-logo-btn');
 const logoPositionSelect = document.getElementById('logo-position-select');
 const logoOpacitySelect = document.getElementById('logo-opacity-select');
 
+// Visual Hook & Captions Elements
+const enableVisualHookCheckbox = document.getElementById('enable-visual-hook-checkbox');
+const enableCaptionsCheckbox = document.getElementById('enable-captions-checkbox');
+const visualHookControls = document.getElementById('visual-hook-controls');
+const hookAccentColorSelect = document.getElementById('hook-accent-color-select');
+const hookDurationSelect = document.getElementById('hook-duration-select');
+const customHookTextInput = document.getElementById('custom-hook-text-input');
+
 // Initialize on page load
 document.addEventListener('DOMContentLoaded', () => {
     checkSystemHealth();
@@ -142,6 +150,17 @@ function setupEventListeners() {
 
     if (removeLogoBtn) {
         removeLogoBtn.addEventListener('click', handleRemoveLogo);
+    }
+
+    // Visual Hook Overlay Listener
+    if (enableVisualHookCheckbox && visualHookControls) {
+        enableVisualHookCheckbox.addEventListener('change', (e) => {
+            if (e.target.checked) {
+                visualHookControls.classList.remove('hidden');
+            } else {
+                visualHookControls.classList.add('hidden');
+            }
+        });
     }
 
     // Custom prompt preset chip buttons
@@ -968,9 +987,18 @@ async function triggerClipExport(clip) {
     const useLogo = enableLogoCheckbox ? enableLogoCheckbox.checked : false;
     const logoPos = logoPositionSelect ? logoPositionSelect.value : 'top_right';
     const logoOpacity = logoOpacitySelect ? parseFloat(logoOpacitySelect.value) : 0.9;
+    const useVisualHook = enableVisualHookCheckbox ? enableVisualHookCheckbox.checked : false;
+    const hookAccentColor = hookAccentColorSelect ? hookAccentColorSelect.value : 'yellow';
+    const hookDuration = hookDurationSelect ? parseFloat(hookDurationSelect.value) : 3.8;
+    const customHookText = customHookTextInput ? customHookTextInput.value.trim() : '';
+    const useCaptions = enableCaptionsCheckbox ? enableCaptionsCheckbox.checked : false;
 
-    const logoMsg = useLogo ? ' with Logo Watermark' : '';
-    openExportModal(`🎬 Exporting "${clip.title}"`, `Rendering ${clip.duration.toFixed(1)}s clip${logoMsg} with FFmpeg (${formatLabel(formatType)})...`);
+    const extras = [];
+    if (useLogo) extras.push('Logo');
+    if (useVisualHook) extras.push('Visual Hook');
+    if (useCaptions) extras.push('Captions');
+    const extrasMsg = extras.length ? ` with ${extras.join(' + ')}` : '';
+    openExportModal(`🎬 Exporting "${clip.title}"`, `Rendering ${clip.duration.toFixed(1)}s clip${extrasMsg} with FFmpeg (${formatLabel(formatType)})...`);
 
     try {
         const resp = await fetch('/api/clips/export', {
@@ -985,7 +1013,12 @@ async function triggerClipExport(clip) {
                 format_type: formatType,
                 use_logo: useLogo,
                 logo_position: logoPos,
-                logo_opacity: logoOpacity
+                logo_opacity: logoOpacity,
+                use_visual_hook: useVisualHook,
+                hook_text: customHookText || null,
+                hook_accent_color: hookAccentColor,
+                hook_duration: hookDuration,
+                use_captions: useCaptions
             })
         });
 
@@ -995,10 +1028,12 @@ async function triggerClipExport(clip) {
         }
 
         const data = await resp.json();
-        const logoMeta = data.has_logo ? ' • 🏷️ Logo Added' : '';
+        const logoMeta = data.has_logo ? ' • 🏷️ Logo' : '';
+        const hookMeta = data.has_visual_hook ? ' • ✨ Visual Hook' : '';
+        const capMeta = data.has_captions ? ' • 💬 Captions' : '';
         showExportSuccess({
             title: `✅ "${data.title || 'Clip'}" Exported!`,
-            meta: `Duration: ${data.duration}s • Size: ${data.size_mb} MB • Format: ${formatLabel(data.format_type)}${logoMeta}`,
+            meta: `Duration: ${data.duration}s • Size: ${data.size_mb} MB • Format: ${formatLabel(data.format_type)}${logoMeta}${hookMeta}${capMeta}`,
             downloadUrl: data.download_url,
             fileName: data.file_name
         });
@@ -1024,9 +1059,17 @@ async function triggerBatchExport() {
     const useLogo = enableLogoCheckbox ? enableLogoCheckbox.checked : false;
     const logoPos = logoPositionSelect ? logoPositionSelect.value : 'top_right';
     const logoOpacity = logoOpacitySelect ? parseFloat(logoOpacitySelect.value) : 0.9;
+    const useVisualHook = enableVisualHookCheckbox ? enableVisualHookCheckbox.checked : false;
+    const hookAccentColor = hookAccentColorSelect ? hookAccentColorSelect.value : 'yellow';
+    const hookDuration = hookDurationSelect ? parseFloat(hookDurationSelect.value) : 3.8;
+    const useCaptions = enableCaptionsCheckbox ? enableCaptionsCheckbox.checked : false;
 
-    const logoMsg = useLogo ? ' with Logo Watermark' : '';
-    openExportModal(`📦 Exporting ${targetClips.length} Clip(s)`, `Processing ${targetClips.length} clips${logoMsg} with FFmpeg and creating ZIP archive...`);
+    const extras = [];
+    if (useLogo) extras.push('Logo');
+    if (useVisualHook) extras.push('Visual Hook');
+    if (useCaptions) extras.push('Captions');
+    const extrasMsg = extras.length ? ` with ${extras.join(' + ')}` : '';
+    openExportModal(`📦 Exporting ${targetClips.length} Clip(s)`, `Processing ${targetClips.length} clips${extrasMsg} with FFmpeg and creating ZIP archive...`);
 
     try {
         const resp = await fetch('/api/clips/export-batch', {
@@ -1038,7 +1081,11 @@ async function triggerBatchExport() {
                 clip_ids: clipIds,
                 use_logo: useLogo,
                 logo_position: logoPos,
-                logo_opacity: logoOpacity
+                logo_opacity: logoOpacity,
+                use_visual_hook: useVisualHook,
+                hook_accent_color: hookAccentColor,
+                hook_duration: hookDuration,
+                use_captions: useCaptions
             })
         });
 

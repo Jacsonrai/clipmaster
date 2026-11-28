@@ -5,8 +5,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 import yt_dlp
 
-from config import ACTIVE_LOGO_PATH, CACHE_DIR, DOWNLOADS_DIR, EXPORTS_DIR, FFMPEG_PATH, ANALYSES_DIR
+from config import (
+    ACTIVE_LOGO_PATH,
+    ANALYSES_DIR,
+    CACHE_DIR,
+    DOWNLOADS_DIR,
+    EXPORTS_DIR,
+    FFMPEG_PATH,
+    TRANSCRIPTS_DIR,
+)
 from utils.ffmpeg_utils import has_video_stream, render_clip_video
+from utils.visual_hook_ass import generate_clip_ass_file
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +84,23 @@ def ensure_video_source(video_id: str, url: Optional[str] = None) -> Path:
     raise RuntimeError(f"Could not locate or download video file with video stream for {video_id}")
 
 
+def _lookup_clip_metadata(video_id: str, clip_id: str) -> Dict[str, Any]:
+    """Looks up saved clip hook & transcript text from storage/analyses/{video_id}.json."""
+    analysis_path = ANALYSES_DIR / f"{video_id}.json"
+    if not analysis_path.exists():
+        return {}
+    try:
+        import json
+        with open(analysis_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for c in data.get("clips", []):
+            if c.get("id") == clip_id:
+                return c
+    except Exception as e:
+        logger.warning(f"Could not read clip metadata for {video_id}/{clip_id}: {e}")
+    return {}
+
+
 def export_clip(
     video_id: str,
     clip_id: str,
@@ -86,11 +112,16 @@ def export_clip(
     use_logo: bool = False,
     logo_position: str = "top_right",
     logo_opacity: float = 0.9,
+    use_visual_hook: bool = False,
+    hook_text: Optional[str] = None,
+    hook_accent_color: str = "yellow",
+    hook_duration: float = 3.8,
+    use_captions: bool = False,
 ) -> Dict[str, Any]:
     """
     Exports a single clip to MP4 using FFmpeg.
     Supported format_types: 'shorts_vertical' (9:16 blurred bg), 'crop_vertical' (9:16 crop), 'original' (16:9).
-    Optionally overlays active watermark logo.
+    Optionally overlays active watermark logo, kinetic Visual Hook text, and/or dynamic spoken captions.
     """
     if end_time <= start_time:
         raise ValueError("End time must be greater than start time")
@@ -101,22 +132,58 @@ def export_clip(
     clean_title = re.sub(r"[^\w\-]", "_", title or "clip")[:30].strip("_") or "clip"
     clean_clip_id = clip_id.replace("clip_", "")[:8]
     logo_tag = "_logo" if use_logo and ACTIVE_LOGO_PATH.exists() else ""
-    filename = f"{clean_title}_{clean_clip_id}_{format_type}{logo_tag}.mp4"
+    hook_tag = "_hook" if use_visual_hook else ""
+    cap_tag = "_cap" if use_captions else ""
+    filename = f"{clean_title}_{clean_clip_id}_{format_type}{logo_tag}{hook_tag}{cap_tag}.mp4"
     output_path = EXPORTS_DIR / filename
 
     resolved_logo = str(ACTIVE_LOGO_PATH) if use_logo and ACTIVE_LOGO_PATH.exists() else None
 
-    logger.info(f"Starting export for clip {clip_id} ({start_time}s to {end_time}s) [logo={bool(resolved_logo)}] -> {output_path.name}")
-    success = render_clip_video(
-        input_video=str(video_source),
-        output_path=str(output_path),
-        start_time=start_time,
-        end_time=end_time,
-        format_type=format_type,
-        logo_path=resolved_logo,
-        logo_position=logo_position,
-        logo_opacity=logo_opacity,
+    # Generate ASS overlay file if Visual Hook or Dynamic Captions are enabled
+    ass_file_path: Optional[Path] = None
+    if use_visual_hook or use_captions:
+        clip_meta = _lookup_clip_metadata(video_id, clip_id)
+        transcript_path = TRANSCRIPTS_DIR / f"{video_id}.json"
+        ass_file_path = EXPORTS_DIR / f".tmp_{clean_clip_id}_{format_type}.ass"
+        generate_clip_ass_file(
+            output_ass_path=ass_file_path,
+            format_type=format_type,
+            clip_duration=end_time - start_time,
+            use_visual_hook=use_visual_hook,
+            hook_text=hook_text,
+            clip_hook=clip_meta.get("hook"),
+            clip_title=title or clip_meta.get("title"),
+            clip_transcript_text=clip_meta.get("transcript_text"),
+            hook_accent_color=hook_accent_color,
+            hook_duration=hook_duration,
+            use_captions=use_captions,
+            transcript_path=transcript_path if transcript_path.exists() else None,
+            clip_start=start_time,
+            clip_end=end_time,
+        )
+
+    logger.info(
+        f"Starting export for clip {clip_id} ({start_time}s to {end_time}s) "
+        f"[logo={bool(resolved_logo)}, hook={use_visual_hook}, captions={use_captions}] -> {output_path.name}"
     )
+    try:
+        success = render_clip_video(
+            input_video=str(video_source),
+            output_path=str(output_path),
+            start_time=start_time,
+            end_time=end_time,
+            format_type=format_type,
+            logo_path=resolved_logo,
+            logo_position=logo_position,
+            logo_opacity=logo_opacity,
+            ass_path=str(ass_file_path) if ass_file_path else None,
+        )
+    finally:
+        if ass_file_path and ass_file_path.exists():
+            try:
+                ass_file_path.unlink()
+            except Exception:
+                pass
 
     if not success or not output_path.exists():
         raise RuntimeError(f"FFmpeg failed to render clip {clip_id}")
@@ -135,6 +202,8 @@ def export_clip(
         "size_mb": file_size_mb,
         "format_type": format_type,
         "has_logo": bool(resolved_logo),
+        "has_visual_hook": bool(use_visual_hook),
+        "has_captions": bool(use_captions),
     }
 
 
@@ -145,6 +214,10 @@ def export_batch_clips(
     use_logo: bool = False,
     logo_position: str = "top_right",
     logo_opacity: float = 0.9,
+    use_visual_hook: bool = False,
+    hook_accent_color: str = "yellow",
+    hook_duration: float = 3.8,
+    use_captions: bool = False,
 ) -> Dict[str, Any]:
     """
     Exports multiple clips and creates a .zip archive for one-click downloading.
@@ -180,6 +253,10 @@ def export_batch_clips(
             use_logo=use_logo,
             logo_position=logo_position,
             logo_opacity=logo_opacity,
+            use_visual_hook=use_visual_hook,
+            hook_accent_color=hook_accent_color,
+            hook_duration=hook_duration,
+            use_captions=use_captions,
         )
         exported.append(res)
 

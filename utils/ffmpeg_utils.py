@@ -148,6 +148,7 @@ def render_clip_video(
     logo_path: Optional[str] = None,
     logo_position: str = "top_right",
     logo_opacity: float = 0.9,
+    ass_path: Optional[str] = None,
     timeout: int = 300,
 ) -> bool:
     """
@@ -156,11 +157,15 @@ def render_clip_video(
       - 'shorts_vertical': 1080x1920 9:16 with blurred video background and centered sharp 16:9 video
       - 'crop_vertical': 1080x1920 9:16 center-cropped video
       - 'original': Original aspect ratio trimmed video
-    Optionally overlays a watermark logo at the specified corner position and opacity.
+    Optionally overlays a watermark logo and/or burns an ASS subtitle file (Visual Hook & Captions).
     """
     import os
+    from utils.visual_hook_ass import escape_ffmpeg_filter_path
+
     duration = max(0.1, end_time - start_time)
     has_logo = bool(logo_path and os.path.isfile(logo_path))
+    has_ass = bool(ass_path and os.path.isfile(ass_path))
+    ass_filter = f"ass='{escape_ffmpeg_filter_path(ass_path)}'" if has_ass else ""
     logo_opacity = max(0.1, min(1.0, float(logo_opacity or 0.9)))
 
     # Determine positioning coordinates
@@ -201,34 +206,50 @@ def render_clip_video(
                 "[0:v]scale=1080:-1[fg];"
                 "[bg][fg]overlay=(W-w)/2:(H-h)/2[base];"
                 f"[1:v]scale={logo_scale}:-1,format=rgba,colorchannelmixer=aa={logo_opacity:.2f}[logo];"
-                f"[base][logo]overlay={pos_expr}[v]"
+                f"[base][logo]overlay={pos_expr}[vpre]"
             )
         else:
             filter_str = (
                 "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];"
                 "[0:v]scale=1080:-1[fg];"
-                "[bg][fg]overlay=(W-w)/2:(H-h)/2[v]"
+                "[bg][fg]overlay=(W-w)/2:(H-h)/2[vpre]"
             )
-        cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+        if has_ass:
+            filter_str += f";[vpre]{ass_filter}[v]"
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+        else:
+            filter_str = filter_str.replace("[vpre]", "[v]")
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
     elif format_type == "crop_vertical":
         if has_logo:
             filter_str = (
                 "[0:v]crop=ih*9/16:ih:(iw-ow)/2:0,scale=1080:1920[base];"
                 f"[1:v]scale={logo_scale}:-1,format=rgba,colorchannelmixer=aa={logo_opacity:.2f}[logo];"
-                f"[base][logo]overlay={pos_expr}[v]"
+                f"[base][logo]overlay={pos_expr}[vpre]"
             )
         else:
-            filter_str = "[0:v]crop=ih*9/16:ih:(iw-ow)/2:0,scale=1080:1920[v]"
-        cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+            filter_str = "[0:v]crop=ih*9/16:ih:(iw-ow)/2:0,scale=1080:1920[vpre]"
+        if has_ass:
+            filter_str += f";[vpre]{ass_filter}[v]"
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+        else:
+            filter_str = filter_str.replace("[vpre]", "[v]")
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
     else:  # 'original'
         if has_logo:
             filter_str = (
                 f"[1:v]scale={logo_scale}:-1,format=rgba,colorchannelmixer=aa={logo_opacity:.2f}[logo];"
-                f"[0:v][logo]overlay={pos_expr}[v]"
+                f"[0:v][logo]overlay={pos_expr}[vpre]"
             )
+            if has_ass:
+                filter_str += f";[vpre]{ass_filter}[v]"
+            else:
+                filter_str = filter_str.replace("[vpre]", "[v]")
             cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+        elif has_ass:
+            cmd.extend(["-vf", ass_filter])
         else:
-            cmd.extend([])  # direct copy / encode
+            cmd.extend([])  # direct encode
 
     cmd.extend([
         "-map", "0:a?",

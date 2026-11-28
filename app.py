@@ -321,7 +321,7 @@ async def get_transcript(video_id: str):
 
 @app.post("/api/clips/export")
 async def export_single_clip(req: ExportClipRequest):
-    """Exports a single clip segment as an MP4 video with specified format and optional logo overlay."""
+    """Exports a single clip segment as an MP4 video with optional logo, visual hook, and captions."""
     try:
         res = export_clip(
             video_id=req.video_id,
@@ -333,6 +333,11 @@ async def export_single_clip(req: ExportClipRequest):
             use_logo=req.use_logo,
             logo_position=req.logo_position,
             logo_opacity=req.logo_opacity,
+            use_visual_hook=req.use_visual_hook,
+            hook_text=req.hook_text,
+            hook_accent_color=req.hook_accent_color,
+            hook_duration=req.hook_duration,
+            use_captions=req.use_captions,
         )
         return res
     except ValueError as ve:
@@ -344,7 +349,7 @@ async def export_single_clip(req: ExportClipRequest):
 
 @app.post("/api/clips/export-batch")
 async def export_clips_batch(req: ExportBatchRequest):
-    """Exports multiple clips and bundles them into a zip archive with optional logo overlay."""
+    """Exports multiple clips and bundles them into a zip archive with optional logo, visual hook, and captions."""
     try:
         res = export_batch_clips(
             video_id=req.video_id,
@@ -353,6 +358,10 @@ async def export_clips_batch(req: ExportBatchRequest):
             use_logo=req.use_logo,
             logo_position=req.logo_position,
             logo_opacity=req.logo_opacity,
+            use_visual_hook=req.use_visual_hook,
+            hook_accent_color=req.hook_accent_color,
+            hook_duration=req.hook_duration,
+            use_captions=req.use_captions,
         )
         return res
     except ValueError as ve:

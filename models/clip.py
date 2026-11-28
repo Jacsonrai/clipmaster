@@ -86,6 +86,11 @@ class ExportClipRequest(BaseModel):
     use_logo: bool = False
     logo_position: str = "top_right"  # "top_right", "top_left", "bottom_right", "bottom_left"
     logo_opacity: float = 0.9
+    use_visual_hook: bool = False
+    hook_text: Optional[str] = None
+    hook_accent_color: str = "yellow"  # "yellow", "cyan", "green", "red", "orange", "white"
+    hook_duration: float = 3.8
+    use_captions: bool = False
 
 
 class ExportBatchRequest(BaseModel):
@@ -95,3 +100,7 @@ class ExportBatchRequest(BaseModel):
     use_logo: bool = False
     logo_position: str = "top_right"
     logo_opacity: float = 0.9
+    use_visual_hook: bool = False
+    hook_accent_color: str = "yellow"
+    hook_duration: float = 3.8
+    use_captions: bool = False

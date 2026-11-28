@@ -251,6 +251,56 @@
                 </div>
             </div>
 
+            <!-- Kinetic Visual Hook & Dynamic Captions Options Bar -->
+            <div class="watermark-card text-overlay-card">
+                <div class="watermark-header text-overlay-header">
+                    <div class="text-overlay-toggles">
+                        <label class="watermark-toggle-label">
+                            <input type="checkbox" id="enable-visual-hook-checkbox">
+                            <span class="watermark-toggle-text">✨ Burn Kinetic Visual Hook Text (Auto from Video)</span>
+                        </label>
+                        <label class="watermark-toggle-label">
+                            <input type="checkbox" id="enable-captions-checkbox">
+                            <span class="watermark-toggle-text">💬 Burn Dynamic Spoken Captions (from Transcript)</span>
+                        </label>
+                    </div>
+                    <span class="badge-subtle">CapCut-Style Text</span>
+                </div>
+
+                <div id="visual-hook-controls" class="watermark-controls-grid hidden">
+                    <div class="watermark-config-item">
+                        <label for="hook-accent-color-select">Hero Word Color:</label>
+                        <select id="hook-accent-color-select">
+                            <option value="yellow" selected>🟡 Viral Yellow (#FFE600)</option>
+                            <option value="cyan">🔵 Electric Cyan</option>
+                            <option value="green">🟢 Neon Green</option>
+                            <option value="red">🔴 Bold Red</option>
+                            <option value="orange">🟠 Bright Orange</option>
+                            <option value="white">⚪ Pure White</option>
+                        </select>
+                    </div>
+
+                    <div class="watermark-config-item">
+                        <label for="hook-duration-select">Hook Duration:</label>
+                        <select id="hook-duration-select">
+                            <option value="3.0">3.0 seconds (Fast)</option>
+                            <option value="3.8" selected>3.8 seconds (Recommended)</option>
+                            <option value="5.0">5.0 seconds (Extended)</option>
+                        </select>
+                    </div>
+
+                    <div class="watermark-config-item hook-custom-input-wrap">
+                        <label for="custom-hook-text-input">Custom Hook Override (Optional):</label>
+                        <input
+                            type="text"
+                            id="custom-hook-text-input"
+                            placeholder="Auto from clip hook/title, or type: THIS IS A | VISUAL | HOOK"
+                            autocomplete="off"
+                        >
+                    </div>
+                </div>
+            </div>
+
             <!-- Clips List Grid -->
             <div id="clips-list" class="clips-grid">
                 <!-- Dynamically populated by app.js -->
