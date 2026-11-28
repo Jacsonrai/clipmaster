@@ -1,0 +1,96 @@
+================================================================================
+AI YouTube Video Analysis & Clip Selection Engine - Windows Installation Guide
+================================================================================
+
+OPTION 1: AUTOMATIC SETUP & RUN (RECOMMENDED)
+---------------------------------------------
+1. Clone the repository from GitHub:
+       git clone <YOUR_GITHUB_REPO_URL>
+       cd clipping
+
+2. Double-click "setup_and_run_windows.bat"
+   (or run it from Command Prompt / PowerShell: .\setup_and_run_windows.bat)
+
+   The script will automatically:
+   - Check for Python 3.10+, FFmpeg/FFprobe, and Ollama
+   - Install any missing prerequisites via winget
+   - Create the Python virtual environment (.venv)
+   - Install all Python packages from requirements.txt
+   - Start Ollama if it is not running
+   - Download the Qwen model (qwen2.5:0.5b by default)
+   - Start the web app and open http://127.0.0.1:8000 in your browser
+
+
+OPTION 2: MANUAL INSTALLATION
+-----------------------------
+Step 1: Install Prerequisites (PowerShell or Command Prompt)
+    winget install Python.Python.3.11
+    winget install Gyan.FFmpeg
+    winget install Git.Git
+    winget install Ollama.Ollama
+
+    * Close and reopen PowerShell/CMD after installing so PATH updates apply.
+    * Verify installation:
+          python --version
+          ffmpeg -version
+          ffprobe -version
+          ollama --version
+
+Step 2: Clone the Repository
+    git clone <YOUR_GITHUB_REPO_URL>
+    cd clipping
+
+Step 3: Create & Activate Virtual Environment
+    python -m venv .venv
+
+    PowerShell:
+        .\.venv\Scripts\Activate.ps1
+        (If blocked, run once: Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser)
+
+    Command Prompt (CMD):
+        .venv\Scripts\activate.bat
+
+Step 4: Install Python Dependencies
+    pip install --upgrade pip
+    pip install -r requirements.txt
+
+Step 5: Download the Local AI Model (Ollama)
+    ollama pull qwen2.5:0.5b
+
+    (Optional: for deeper reasoning if you have more RAM/disk space, use qwen2.5:1.5b)
+
+Step 6: Run the Application
+    python app.py
+
+    Open your browser at:
+        http://127.0.0.1:8000
+
+    Health check endpoint (verifies FFmpeg, Whisper, Ollama, RAM, Disk):
+        http://127.0.0.1:8000/api/health
+
+
+OPTIONAL CONFIGURATION (ENVIRONMENT VARIABLES)
+----------------------------------------------
+Before running "setup_and_run_windows.bat" or "python app.py", you can customize
+settings in PowerShell:
+
+    $env:WHISPER_MODEL = "base"        # tiny (~75MB), base (~140MB), small (~460MB)
+    $env:WHISPER_DEVICE = "cpu"        # cpu or cuda (if you have an NVIDIA GPU with CUDA)
+    $env:WHISPER_COMPUTE_TYPE = "int8" # int8 for CPU, float16 for CUDA
+    $env:QWEN_MODEL = "qwen2.5:0.5b"   # e.g., qwen2.5:0.5b or qwen2.5:1.5b
+    $env:PORT = "8000"
+
+
+TROUBLESHOOTING
+---------------
+- "python" or "ffmpeg" not found after automatic install:
+  Close the terminal window and run setup_and_run_windows.bat again so Windows
+  loads the updated PATH environment variable.
+
+- Ollama connection failed:
+  Make sure the Ollama app is running (check the Windows system tray) or run
+  "ollama serve" in a separate terminal.
+
+- Updating yt-dlp if YouTube downloads fail:
+  Activate .venv and run:
+      pip install --upgrade yt-dlp

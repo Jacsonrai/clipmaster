@@ -44,6 +44,35 @@
                     </div>
                 </div>
 
+                <!-- Custom Focus / What to look for Section -->
+                <div class="input-group custom-prompt-group">
+                    <div class="label-with-hint">
+                        <label for="custom-prompt">
+                            <span>🎯 What to look for in this video</span>
+                            <span class="optional-pill">Optional</span>
+                        </label>
+                        <span class="input-hint-sub">Tell AI what specific moments, themes, quotes, or reactions to extract</span>
+                    </div>
+                    <textarea 
+                        id="custom-prompt" 
+                        class="custom-prompt-input"
+                        rows="3" 
+                        placeholder="e.g.&#10;Funny moments from Kai Cenat's GTA 6 marathon.&#10;Memorable quotes from Kai Cenat's GTA 6 marathon.&#10;Other reactions or memorable moments from Kai Cenat's GTA 6 marathon."
+                    ></textarea>
+                    
+                    <!-- Quick Presets -->
+                    <div class="prompt-presets-bar">
+                        <span class="presets-title">Quick Presets:</span>
+                        <div class="preset-chips">
+                            <button type="button" class="preset-chip" data-preset="Funny moments and hilarious reactions">😂 Funny Moments</button>
+                            <button type="button" class="preset-chip" data-preset="Memorable quotes and impactful statements">💬 Memorable Quotes</button>
+                            <button type="button" class="preset-chip" data-preset="Crazy reactions, shocking surprises, and dramatic turning points">🔥 Wild Reactions</button>
+                            <button type="button" class="preset-chip" data-preset="Best advice, actionable tips, and key takeaways">💡 Key Takeaways</button>
+                            <button type="button" class="preset-chip btn-clear-prompt hidden" id="clear-prompt-btn">✕ Clear</button>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Advanced Settings Toggle -->
                 <details class="settings-accordion">
                     <summary>⚙️ Analysis Settings (Duration & Model)</summary>
@@ -137,6 +166,16 @@
 
         <!-- Results Section -->
         <section id="results-section" class="results-container hidden">
+            <!-- Active Search Focus Banner -->
+            <div id="active-prompt-banner" class="active-prompt-banner hidden">
+                <div class="active-prompt-content">
+                    <span class="prompt-badge-icon">🎯</span>
+                    <span class="prompt-badge-label">Target Focus:</span>
+                    <span id="active-prompt-text" class="active-prompt-text"></span>
+                </div>
+                <button type="button" id="edit-focus-btn" class="btn btn-xs btn-outline-light">Edit Focus</button>
+            </div>
+
             <div class="results-header-bar">
                 <div class="results-title-group">
                     <h2>🎯 Top Suggested Clips for Shorts</h2>

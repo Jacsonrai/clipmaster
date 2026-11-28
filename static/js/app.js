@@ -8,6 +8,11 @@ let activePreviewClip = null;
 // DOM Elements
 const analyzeForm = document.getElementById('analyze-form');
 const youtubeUrlInput = document.getElementById('youtube-url');
+const customPromptInput = document.getElementById('custom-prompt');
+const clearPromptBtn = document.getElementById('clear-prompt-btn');
+const activePromptBanner = document.getElementById('active-prompt-banner');
+const activePromptText = document.getElementById('active-prompt-text');
+const editFocusBtn = document.getElementById('edit-focus-btn');
 const analyzeBtn = document.getElementById('analyze-btn');
 const analyzeSpinner = document.getElementById('analyze-spinner');
 const btnText = analyzeBtn.querySelector('.btn-text');
@@ -138,6 +143,56 @@ function setupEventListeners() {
     if (removeLogoBtn) {
         removeLogoBtn.addEventListener('click', handleRemoveLogo);
     }
+
+    // Custom prompt preset chip buttons
+    const presetChips = document.querySelectorAll('.preset-chip[data-preset]');
+    presetChips.forEach(chip => {
+        chip.addEventListener('click', () => {
+            const presetVal = chip.getAttribute('data-preset');
+            if (!customPromptInput) return;
+            const current = customPromptInput.value.trim();
+            if (!current) {
+                customPromptInput.value = presetVal;
+            } else if (!current.includes(presetVal)) {
+                customPromptInput.value = current + '\n' + presetVal;
+            }
+            customPromptInput.focus();
+            updateClearPromptBtn();
+        });
+    });
+
+    if (customPromptInput) {
+        customPromptInput.addEventListener('input', updateClearPromptBtn);
+        updateClearPromptBtn();
+    }
+
+    if (clearPromptBtn) {
+        clearPromptBtn.addEventListener('click', () => {
+            if (customPromptInput) {
+                customPromptInput.value = '';
+                updateClearPromptBtn();
+                customPromptInput.focus();
+            }
+        });
+    }
+
+    if (editFocusBtn) {
+        editFocusBtn.addEventListener('click', () => {
+            if (customPromptInput) {
+                customPromptInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                customPromptInput.focus();
+            }
+        });
+    }
+}
+
+function updateClearPromptBtn() {
+    if (!clearPromptBtn || !customPromptInput) return;
+    if (customPromptInput.value.trim().length > 0) {
+        clearPromptBtn.classList.remove('hidden');
+    } else {
+        clearPromptBtn.classList.add('hidden');
+    }
 }
 
 // Logo Management
@@ -249,6 +304,7 @@ async function triggerAnalysis(forceReanalyze = false) {
     const prefMax = parseFloat(document.getElementById('pref-max-duration').value) || 60;
     const maxDur = parseFloat(document.getElementById('max-duration').value) || 90;
     const modelName = document.getElementById('model-name').value.trim() || undefined;
+    const customPrompt = customPromptInput ? customPromptInput.value.trim() : '';
 
     try {
         // Start background job on server
@@ -257,6 +313,7 @@ async function triggerAnalysis(forceReanalyze = false) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 url: url,
+                custom_prompt: customPrompt || null,
                 min_duration: minDur,
                 max_duration: maxDur,
                 preferred_min: prefMin,
@@ -407,6 +464,18 @@ function renderAnalysisResults(result) {
     // Init YouTube Player
     initYouTubePlayer(currentVideoId);
     playerSection.classList.remove('hidden');
+
+    // Display Active Prompt Banner if focus prompt was used
+    if (result.custom_prompt && result.custom_prompt.trim()) {
+        if (activePromptText) activePromptText.textContent = result.custom_prompt.trim();
+        if (activePromptBanner) activePromptBanner.classList.remove('hidden');
+        if (customPromptInput && !customPromptInput.value.trim()) {
+            customPromptInput.value = result.custom_prompt.trim();
+            updateClearPromptBtn();
+        }
+    } else {
+        if (activePromptBanner) activePromptBanner.classList.add('hidden');
+    }
 
     // Render Clips
     renderClipsGrid();

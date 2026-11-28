@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 def select_and_rank_clips(
     metadata: VideoMetadata,
     transcript: FullTranscript,
+    custom_prompt: Optional[str] = None,
     min_duration: float = MIN_CLIP_DURATION,
     max_duration: float = MAX_CLIP_DURATION,
     preferred_min: float = PREF_CLIP_DURATION_MIN,
@@ -36,12 +37,12 @@ def select_and_rank_clips(
 ) -> AnalysisResult:
     """
     Coordinates the complete AI clip selection engine:
-    1. Checks local cache for existing analysis results.
+    1. Checks local cache for existing analysis results matching criteria.
     2. Segments timestamped transcript into overlapping contextual windows.
-    3. Prompts Qwen for semantic evaluation.
+    3. Prompts Qwen for semantic evaluation tailored to optional custom_prompt.
     4. Validates and snaps timestamps to real transcript utterances.
     5. Merges and deduplicates overlapping suggestions.
-    6. Ranks candidates by editorial score and returns the top 5-10 clips.
+    6. Ranks candidates by editorial score & prompt relevance and returns the top 5-10 clips.
     7. Persists results to disk.
     """
     video_id = metadata.video_id
@@ -52,35 +53,44 @@ def select_and_rank_clips(
         try:
             with open(analysis_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                vid_title = data.get("metadata", {}).get("title", metadata.title)
-                modified = False
-                for c in data.get("clips", []):
-                    if not c.get("best_title") or not c.get("search_keywords"):
-                        b_title, s_kws = generate_clip_seo_metadata(
-                            title=c.get("title", ""),
-                            hook=c.get("hook", ""),
-                            transcript_text=c.get("transcript_text", ""),
-                            video_title=vid_title,
-                            category=c.get("category", "General"),
-                        )
-                        if not c.get("best_title"):
-                            c["best_title"] = b_title
-                        if not c.get("search_keywords"):
-                            c["search_keywords"] = s_kws
-                        modified = True
+                cached_prompt = (data.get("custom_prompt") or "").strip()
+                req_prompt = (custom_prompt or "").strip()
 
-                if modified:
-                    with open(analysis_file, "w", encoding="utf-8") as fw:
-                        json.dump(data, fw, indent=2, ensure_ascii=False)
+                if cached_prompt == req_prompt:
+                    vid_title = data.get("metadata", {}).get("title", metadata.title)
+                    modified = False
+                    for c in data.get("clips", []):
+                        if not c.get("best_title") or not c.get("search_keywords"):
+                            b_title, s_kws = generate_clip_seo_metadata(
+                                title=c.get("title", ""),
+                                hook=c.get("hook", ""),
+                                transcript_text=c.get("transcript_text", ""),
+                                video_title=vid_title,
+                                category=c.get("category", "General"),
+                            )
+                            if not c.get("best_title"):
+                                c["best_title"] = b_title
+                            if not c.get("search_keywords"):
+                                c["search_keywords"] = s_kws
+                            modified = True
 
-                logger.info(f"Loaded existing analysis for {video_id} ({len(data.get('clips', []))} clips)")
-                if progress_cb:
-                    progress_cb(100, "Loaded Analysis", f"Found existing analysis with {len(data.get('clips', []))} saved clips", "⚡")
-                return AnalysisResult(**data)
+                    if modified:
+                        with open(analysis_file, "w", encoding="utf-8") as fw:
+                            json.dump(data, fw, indent=2, ensure_ascii=False)
+
+                    logger.info(f"Loaded existing analysis for {video_id} ({len(data.get('clips', []))} clips)")
+                    if progress_cb:
+                        progress_cb(100, "Loaded Analysis", f"Found existing analysis with {len(data.get('clips', []))} saved clips", "⚡")
+                    return AnalysisResult(**data)
+                else:
+                    logger.info(f"Cached prompt ('{cached_prompt}') != requested prompt ('{req_prompt}'). Performing fresh analysis.")
         except Exception as e:
             logger.warning(f"Error loading cached analysis for {video_id}: {e}")
 
     logger.info(f"Starting AI clip selection for '{metadata.title}' ({metadata.duration:.1f}s)")
+    if custom_prompt and custom_prompt.strip():
+        logger.info(f"User custom focus: '{custom_prompt.strip()}'")
+
     if progress_cb:
         progress_cb(63, "Segmenting Transcript", "Dividing transcript into overlapping semantic windows...", "✂️")
 
@@ -93,6 +103,7 @@ def select_and_rank_clips(
     raw_candidates = analyze_transcript_windows(
         windows=windows,
         video_title=metadata.title,
+        custom_prompt=custom_prompt,
         model_name=model_name or QWEN_MODEL,
         min_duration=min_duration,
         max_duration=max_duration,
@@ -126,11 +137,12 @@ def select_and_rank_clips(
     if progress_cb:
         progress_cb(97, "Ranking Moments", f"Calculating viral editorial scores and picking top {top_k} clips...", "🏆")
 
-    # 5. Rank clips by composite editorial quality
+    # 5. Rank clips by composite editorial quality and prompt match
     ranked_clips = _rank_clips(
         clips=deduped_clips,
         pref_min=preferred_min,
         pref_max=preferred_max,
+        custom_prompt=custom_prompt,
     )
 
     # Select top 5-10 clips
@@ -158,6 +170,7 @@ def select_and_rank_clips(
         total_clips=len(final_clips),
         analyzed_at=datetime.now(timezone.utc).isoformat(),
         model_used=model_name or QWEN_MODEL,
+        custom_prompt=custom_prompt.strip() if custom_prompt else None,
         status="completed",
     )
 
@@ -216,6 +229,7 @@ def _rank_clips(
     clips: List[ClipItem],
     pref_min: float,
     pref_max: float,
+    custom_prompt: Optional[str] = None,
 ) -> List[ClipItem]:
     """
     Ranks clips using a composite editorial metric based on:
@@ -223,7 +237,15 @@ def _rank_clips(
     - Opening quality (hook)
     - Engagement & standalone suitability
     - Preferred duration fit (30-60s)
+    - Relevance match against user custom prompt
     """
+    prompt_keywords = []
+    if custom_prompt and custom_prompt.strip():
+        import re
+        from services.seo_generator import STOP_WORDS
+        raw_words = re.findall(r"\b\w+\b", custom_prompt.lower())
+        prompt_keywords = [w for w in raw_words if len(w) > 2 and w not in STOP_WORDS]
+
     def score_clip(c: ClipItem) -> float:
         duration_penalty = 0.0
         if c.duration < pref_min:
@@ -237,7 +259,13 @@ def _rank_clips(
             c.standalone_quality * 0.30
         ) * 10.0  # scale to 0-100
 
-        composite = (c.viral_score * 0.55) + (qualities_weighted * 0.45) - duration_penalty
+        prompt_bonus = 0.0
+        if prompt_keywords:
+            text_to_search = f"{c.title} {c.hook} {c.description} {c.transcript_text} {c.reason}".lower()
+            matches = sum(1 for kw in prompt_keywords if kw in text_to_search)
+            prompt_bonus = min(25.0, matches * 4.0)
+
+        composite = (c.viral_score * 0.55) + (qualities_weighted * 0.45) + prompt_bonus - duration_penalty
         return composite
 
     return sorted(clips, key=score_clip, reverse=True)

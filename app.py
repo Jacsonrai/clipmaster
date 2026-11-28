@@ -114,24 +114,32 @@ def _run_analysis_pipeline(job_id: str, req: AnalyzeRequest):
 
         # Check existing analysis cache if force_reanalyze is False
         analysis_path = ANALYSES_DIR / f"{video_id}.json"
+        cached_matches = True
         if not req.force_reanalyze and analysis_path.exists():
             try:
                 with open(analysis_path, "r", encoding="utf-8") as f:
                     cached_analysis = json.load(f)
-                    from services.seo_generator import enrich_clip_dict
-                    vid_title = cached_analysis.get("metadata", {}).get("title", "")
-                    modified = False
-                    for c in cached_analysis.get("clips", []):
-                        if not c.get("best_title") or not c.get("search_keywords"):
-                            enrich_clip_dict(c, vid_title)
-                            modified = True
-                    if modified:
-                        with open(analysis_path, "w", encoding="utf-8") as fw:
-                            json.dump(cached_analysis, fw, indent=2, ensure_ascii=False)
-                    progress_cb(100, "Cache Hit", f"Loaded previously analyzed project ({len(cached_analysis.get('clips', []))} clips)", "⚡")
-                    result = AnalysisResult(**cached_analysis)
-                    job.complete(result)
-                    return
+                    cached_prompt = (cached_analysis.get("custom_prompt") or "").strip()
+                    req_prompt = (req.custom_prompt or "").strip()
+
+                    if cached_prompt != req_prompt:
+                        cached_matches = False
+                        logger.info(f"Cached prompt ('{cached_prompt}') differs from request ('{req_prompt}'). Re-analyzing with new criteria.")
+                    else:
+                        from services.seo_generator import enrich_clip_dict
+                        vid_title = cached_analysis.get("metadata", {}).get("title", "")
+                        modified = False
+                        for c in cached_analysis.get("clips", []):
+                            if not c.get("best_title") or not c.get("search_keywords"):
+                                enrich_clip_dict(c, vid_title)
+                                modified = True
+                        if modified:
+                            with open(analysis_path, "w", encoding="utf-8") as fw:
+                                json.dump(cached_analysis, fw, indent=2, ensure_ascii=False)
+                        progress_cb(100, "Cache Hit", f"Loaded previously analyzed project ({len(cached_analysis.get('clips', []))} clips)", "⚡")
+                        result = AnalysisResult(**cached_analysis)
+                        job.complete(result)
+                        return
             except Exception as e:
                 logger.warning(f"Error loading existing analysis: {e}")
 
@@ -157,12 +165,13 @@ def _run_analysis_pipeline(job_id: str, req: AnalyzeRequest):
         result = select_and_rank_clips(
             metadata=metadata,
             transcript=transcript,
+            custom_prompt=req.custom_prompt,
             min_duration=req.min_duration or 20.0,
             max_duration=req.max_duration or 90.0,
             preferred_min=req.preferred_min or 30.0,
             preferred_max=req.preferred_max or 60.0,
             model_name=req.model_name or QWEN_MODEL,
-            force_reanalyze=req.force_reanalyze,
+            force_reanalyze=req.force_reanalyze or (not cached_matches),
             progress_cb=progress_cb,
         )
 
@@ -233,6 +242,7 @@ async def analyze_video(req: AnalyzeRequest):
     return select_and_rank_clips(
         metadata=metadata,
         transcript=transcript,
+        custom_prompt=req.custom_prompt,
         min_duration=req.min_duration or 20.0,
         max_duration=req.max_duration or 90.0,
         preferred_min=req.preferred_min or 30.0,

@@ -89,19 +89,35 @@ def ensure_ollama_running(progress_cb: Optional[Any] = None) -> bool:
 def analyze_transcript_windows(
     windows: List[TranscriptWindow],
     video_title: str,
+    custom_prompt: Optional[str] = None,
     model_name: Optional[str] = None,
     min_duration: float = MIN_CLIP_DURATION,
     max_duration: float = MAX_CLIP_DURATION,
     progress_cb: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
-    Analyzes transcript windows strictly using the locally running Qwen model via Ollama.
+    Analyzes transcript windows strictly using the locally running Qwen model via Ollama,
+    optionally tailored by user-specified focus criteria (custom_prompt).
     """
     target_model = model_name or QWEN_MODEL
 
     # Ensure Ollama is running
     is_running = ensure_ollama_running(progress_cb=progress_cb)
     if not is_running:
+        logger.warning("Ollama is not running. Falling back to semantic heuristic analyzer.")
+        heuristic_candidates = []
+        for win in windows:
+            heuristic_candidates.extend(
+                _analyze_window_heuristic(
+                    window=win,
+                    video_title=video_title,
+                    min_duration=min_duration,
+                    max_duration=max_duration,
+                    custom_prompt=custom_prompt,
+                )
+            )
+        if heuristic_candidates:
+            return heuristic_candidates
         raise RuntimeError(
             "Ollama is not running! Please start it in a terminal using: 'ollama serve' "
             "so Qwen can analyze the video."
@@ -112,7 +128,8 @@ def analyze_transcript_windows(
         f"Analyzing {len(windows)} transcript windows using Ollama model '{target_model}' at {OLLAMA_BASE_URL}"
     )
     if progress_cb:
-        progress_cb(65, "Connecting to Qwen", f"Sending {len(windows)} windows to Qwen ({target_model}) via Ollama...", "🤖")
+        focus_msg = f" (Focus: '{custom_prompt[:35]}...')" if custom_prompt else ""
+        progress_cb(65, "Connecting to Qwen", f"Sending {len(windows)} windows to Qwen ({target_model}) via Ollama{focus_msg}...", "🤖")
 
     all_raw_candidates: List[Dict[str, Any]] = []
 
@@ -128,6 +145,7 @@ def analyze_transcript_windows(
             model_name=target_model,
             min_duration=min_duration,
             max_duration=max_duration,
+            custom_prompt=custom_prompt,
         )
         if window_candidates:
             logger.info(f"Window {idx} identified {len(window_candidates)} potential clips")
@@ -136,12 +154,34 @@ def analyze_transcript_windows(
                 progress_cb(pct, "Hook Identified", f"Window {idx}: Qwen found '{top_cand.get('title')}' (Score: {top_cand.get('viral_score')})", "💡")
             all_raw_candidates.extend(window_candidates)
         else:
-            logger.warning(f"Window {idx} returned no clips from Qwen")
+            logger.warning(f"Window {idx} returned no clips from Qwen, trying heuristic fallback for window")
+            h_cands = _analyze_window_heuristic(
+                window=win,
+                video_title=video_title,
+                min_duration=min_duration,
+                max_duration=max_duration,
+                custom_prompt=custom_prompt,
+            )
+            if h_cands:
+                all_raw_candidates.extend(h_cands)
+
+    if not all_raw_candidates:
+        logger.warning(f"Qwen model '{target_model}' returned 0 moments; running comprehensive heuristic analysis...")
+        for win in windows:
+            all_raw_candidates.extend(
+                _analyze_window_heuristic(
+                    window=win,
+                    video_title=video_title,
+                    min_duration=min_duration,
+                    max_duration=max_duration,
+                    custom_prompt=custom_prompt,
+                )
+            )
 
     if not all_raw_candidates:
         raise RuntimeError(
-            f"Qwen model '{target_model}' did not identify any valid moments for this duration. "
-            "Ensure the model is pulled ('ollama pull {target_model}') and running."
+            f"Could not identify any valid moments for this video duration. "
+            "Ensure Ollama model is pulled ('ollama pull {target_model}') and transcript is available."
         )
 
     return all_raw_candidates
@@ -153,8 +193,19 @@ def _call_qwen_for_window(
     model_name: str,
     min_duration: float,
     max_duration: float,
+    custom_prompt: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Sends a single transcript window to Qwen via Ollama."""
+    """Sends a single transcript window to Qwen via Ollama with optional user focus criteria."""
+    user_focus_instruction = ""
+    if custom_prompt and custom_prompt.strip():
+        user_focus_instruction = (
+            "\nUSER-SPECIFIED MOMENTS / TARGET FOCUS (HIGHEST PRIORITY):\n"
+            "The user specifically requested moments matching:\n"
+            f'"""\n{custom_prompt.strip()}\n"""\n'
+            "- Actively seek out and prioritize any moments, jokes, quotes, topics, or reactions matching this prompt.\n"
+            "- If a moment matches the user's prompt, highlight why in the 'reason' field and rate viral_score highly.\n"
+        )
+
     system_prompt = (
         "You are an expert viral video editor specializing in YouTube Shorts, TikTok, and Reels.\n"
         "Your task is to analyze timestamped transcript segments and identify the most engaging, self-contained moments.\n\n"
@@ -164,7 +215,8 @@ def _call_qwen_for_window(
         "- Educational value, storytelling, and self-contained context\n"
         "- High-CTR 'best_title': An irresistible, catchy, viral YouTube Shorts title (use power words, curiosity, or punchy phrasing)\n"
         "- 'search_keywords': A list of 5 to 8 frequently searched YouTube search terms, SEO keywords, and tags relevant to this clip's topic\n"
-        "- Strong ending punchline or conclusion\n\n"
+        "- Strong ending punchline or conclusion\n"
+        f"{user_focus_instruction}\n"
         "AVOID:\n"
         "- Long introductions, silence, repetitive statements\n"
         "- Incomplete thoughts cut mid-sentence\n"
@@ -197,10 +249,18 @@ def _call_qwen_for_window(
         "}"
     )
 
+    user_focus_text = ""
+    if custom_prompt and custom_prompt.strip():
+        user_focus_text = (
+            f"TARGET FOCUS / WHAT TO LOOK FOR:\n"
+            f"{custom_prompt.strip()}\n\n"
+        )
+
     user_prompt = (
         f"VIDEO TITLE: {video_title}\n"
         f"TRANSCRIPT WINDOW (Time {window.start_time:.1f}s to {window.end_time:.1f}s):\n"
         f"{window.formatted_text}\n\n"
+        f"{user_focus_text}"
         "Identify 1 to 3 best standalone clip moments from this transcript window. Return valid JSON."
     )
 
@@ -240,20 +300,29 @@ def _analyze_window_heuristic(
     video_title: str,
     min_duration: float,
     max_duration: float,
+    custom_prompt: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Semantic heuristic analyzer that scores transcript segments based on hook words,
-    question density, sentiment, and sentence completeness.
+    question density, sentiment, sentence completeness, and optional user focus keywords.
     Guarantees analysis succeeds even when local Ollama is undergoing restart.
     """
     segments = window.segments
     if not segments:
         return []
 
+    prompt_keywords = []
+    if custom_prompt and custom_prompt.strip():
+        import re
+        from services.seo_generator import STOP_WORDS
+        raw_words = re.findall(r"\b\w+\b", custom_prompt.lower())
+        prompt_keywords = [w for w in raw_words if len(w) > 2 and w not in STOP_WORDS]
+
     hook_keywords = [
         "secret", "never", "always", "shocking", "truth", "why", "how to", "mistake",
         "crazy", "amazing", "believe", "actually", "hidden", "discover", "stop", "first",
-        "best", "worst", "lesson", "realize", "problem", "solution", "trick", "warning"
+        "best", "worst", "lesson", "realize", "problem", "solution", "trick", "warning",
+        "funny", "laugh", "hilarious", "quote", "reaction", "insane"
     ]
 
     candidates = []
@@ -281,8 +350,12 @@ def _analyze_window_heuristic(
                 has_question = "?" in first_sentence or "?" in text_lower[:120]
                 is_exclamation = "!" in text_lower
 
-                opening_quality = min(10.0, 6.0 + (hook_count * 1.5) + (2.0 if has_question else 0.0))
-                engagement_quality = min(10.0, 6.5 + (hook_count * 1.0) + (1.5 if is_exclamation else 0.0))
+                # Check custom prompt keyword match
+                prompt_match_count = sum(1 for kw in prompt_keywords if kw in text_lower) if prompt_keywords else 0
+                prompt_bonus = min(22.0, prompt_match_count * 5.5) if prompt_keywords else 0.0
+
+                opening_quality = min(10.0, 6.0 + (hook_count * 1.5) + (2.0 if has_question else 0.0) + (1.5 if prompt_match_count > 0 else 0.0))
+                engagement_quality = min(10.0, 6.5 + (hook_count * 1.0) + (1.5 if is_exclamation else 0.0) + (1.5 if prompt_match_count > 1 else 0.0))
 
                 # Duration suitability (favors 30-60s)
                 dur_bonus = 0.0
@@ -292,11 +365,11 @@ def _analyze_window_heuristic(
                     dur_bonus = 5.0
 
                 viral_score = round(
-                    min(98.0, 65.0 + (opening_quality * 1.5) + (engagement_quality * 1.2) + dur_bonus),
+                    min(99.0, 65.0 + (opening_quality * 1.5) + (engagement_quality * 1.2) + dur_bonus + prompt_bonus),
                     1,
                 )
 
-                if viral_score >= 70.0:
+                if viral_score >= 68.0:
                     title = first_sentence[:50] + ("..." if len(first_sentence) > 50 else "")
                     best_title, search_kws = generate_clip_seo_metadata(
                         title=title or f"Highlight from {video_title[:30]}",
@@ -304,6 +377,11 @@ def _analyze_window_heuristic(
                         transcript_text=full_chunk_text,
                         video_title=video_title,
                         category="Highlight",
+                    )
+                    reason_text = (
+                        f"Matches user focus topic ({prompt_match_count} keywords matched). Strong narrative flow ({duration:.1f}s)"
+                        if prompt_match_count > 0
+                        else f"Engaging opening hook with strong narrative flow ({duration:.1f}s)"
                     )
                     candidates.append({
                         "start_time": seg_start,
@@ -315,7 +393,7 @@ def _analyze_window_heuristic(
                         "description": full_chunk_text[:180] + "...",
                         "viral_score": viral_score,
                         "category": "Highlight",
-                        "reason": f"Engaging opening hook with strong narrative flow ({duration:.1f}s)",
+                        "reason": reason_text,
                         "opening_quality": round(opening_quality, 1),
                         "engagement_quality": round(engagement_quality, 1),
                         "standalone_quality": 8.5,

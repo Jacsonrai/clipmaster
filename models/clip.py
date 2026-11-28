@@ -56,11 +56,13 @@ class AnalysisResult(BaseModel):
     total_clips: int
     analyzed_at: str
     model_used: str = "qwen2.5:0.5b"
+    custom_prompt: Optional[str] = None
     status: str = "completed"
 
 
 class AnalyzeRequest(BaseModel):
     url: str
+    custom_prompt: Optional[str] = None
     min_duration: Optional[float] = None
     max_duration: Optional[float] = None
     preferred_min: Optional[float] = None

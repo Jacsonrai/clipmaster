@@ -246,6 +246,80 @@ def test_deduplication_and_ranking():
     print("✓ Deduplication and ranking tests passed!")
 
 
+def test_custom_prompt_support():
+    print("--> Testing Custom Prompt / Focus Support...")
+    from services.transcript_segmenter import TranscriptWindow
+    from services.qwen_analyzer import _analyze_window_heuristic
+
+    segments = [
+        TranscriptSegment(start=0.0, end=15.0, text="Kai Cenat is live right now playing GTA 6 marathon."),
+        TranscriptSegment(start=15.0, end=35.0, text="This is the most hilarious funny moment when he fell off the bike laughing."),
+        TranscriptSegment(start=35.0, end=65.0, text="Look at that memorable reaction and crazy scream!"),
+        TranscriptSegment(start=65.0, end=90.0, text="Later on they discussed serious game settings."),
+    ]
+    window = TranscriptWindow(
+        window_id=1,
+        start_time=0.0,
+        end_time=90.0,
+        segments=segments,
+        formatted_text="\n".join(f"[{s.start:.1f}s - {s.end:.1f}s] {s.text}" for s in segments),
+        word_count=50,
+    )
+
+    custom_prompt = "Funny moments from Kai Cenat's GTA 6 marathon. Memorable quotes and reactions."
+
+    # Test heuristic analyzer with custom prompt
+    cands = _analyze_window_heuristic(
+        window=window,
+        video_title="Kai Cenat GTA 6 Stream",
+        min_duration=20.0,
+        max_duration=60.0,
+        custom_prompt=custom_prompt,
+    )
+    assert len(cands) > 0, "Expected heuristic analyzer to identify candidates"
+    # Should match prompt keywords and reflect in reason
+    top_cand = cands[0]
+    assert "user focus" in top_cand["reason"].lower() or top_cand["viral_score"] >= 80.0
+
+    # Test ranking boost with custom prompt
+    clip_generic = ClipItem(
+        id="c_gen",
+        start_time=65.0,
+        end_time=90.0,
+        duration=25.0,
+        title="Game Settings Discussion",
+        hook="Discussion on game settings",
+        description="Settings and audio setup",
+        viral_score=85.0,
+        category="Tech",
+        reason="Good settings",
+        opening_quality=8.0,
+        engagement_quality=8.0,
+        standalone_quality=8.0,
+        transcript_text="Later on they discussed serious game settings.",
+    )
+    clip_kai = ClipItem(
+        id="c_kai",
+        start_time=15.0,
+        end_time=55.0,
+        duration=40.0,
+        title="Kai Cenat Hilarious Reaction",
+        hook="This is the most hilarious funny moment",
+        description="Fell off bike laughing",
+        viral_score=82.0,  # slightly lower base viral score, but matches prompt
+        category="Humor",
+        reason="Matches user focus",
+        opening_quality=8.0,
+        engagement_quality=8.0,
+        standalone_quality=8.0,
+        transcript_text="This is the most hilarious funny moment when he fell off the bike laughing. Look at that memorable reaction!",
+    )
+
+    ranked = _rank_clips([clip_generic, clip_kai], pref_min=30.0, pref_max=60.0, custom_prompt=custom_prompt)
+    assert ranked[0].id == "c_kai", "Clip matching user custom prompt should be ranked #1"
+    print("✓ Custom prompt and keyword matching tests passed!")
+
+
 if __name__ == "__main__":
     test_ffmpeg_utilities()
     test_clip_rendering()
@@ -253,4 +327,5 @@ if __name__ == "__main__":
     test_seo_metadata_generation()
     test_timestamp_snapping_and_validation()
     test_deduplication_and_ranking()
+    test_custom_prompt_support()
     print("\nALL UNIT TESTS PASSED SUCCESSFULLY! ✨")

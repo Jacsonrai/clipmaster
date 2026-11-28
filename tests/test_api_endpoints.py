@@ -146,10 +146,34 @@ def test_logo_endpoints():
     print("✓ Watermark Logo API endpoints passed!")
 
 
+def test_custom_prompt_api():
+    print("--> Testing Custom Prompt in API endpoints...")
+    # Test start endpoint accepting custom_prompt
+    resp = client.post("/api/analyze/start", json={
+        "url": "https://www.youtube.com/watch?v=kR8bhkVAgBY",
+        "custom_prompt": "Funny moments from Kai Cenat GTA 6 marathon. Memorable quotes.",
+        "min_duration": 20,
+        "max_duration": 60,
+    })
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "job_id" in data
+    assert data["status"] == "started"
+
+    # Test home page has custom prompt textarea
+    home_resp = client.get("/")
+    assert home_resp.status_code == 200
+    assert "custom-prompt" in home_resp.text
+    assert "What to look for in this video" in home_resp.text
+    assert "Kai Cenat" in home_resp.text
+    print("✓ Custom Prompt API and Home Page elements passed!")
+
+
 if __name__ == "__main__":
     test_home_page()
     test_health_endpoint()
     test_analyses_list_endpoint()
     test_export_endpoints()
     test_logo_endpoints()
+    test_custom_prompt_api()
     print("\nALL API ENDPOINT TESTS PASSED SUCCESSFULLY! ✨")

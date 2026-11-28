@@ -1,5 +1,6 @@
 import os
 import shutil
+import sys
 from pathlib import Path
 
 # Base Paths
@@ -20,8 +21,9 @@ for directory in [TRANSCRIPTS_DIR, ANALYSES_DIR, CACHE_DIR, DOWNLOADS_DIR, EXPOR
     directory.mkdir(parents=True, exist_ok=True)
 
 # FFmpeg & FFprobe configuration
-LOCAL_FFMPEG = BIN_DIR / "ffmpeg"
-LOCAL_FFPROBE = BIN_DIR / "ffprobe"
+_EXE_EXT = ".exe" if sys.platform == "win32" else ""
+LOCAL_FFMPEG = BIN_DIR / f"ffmpeg{_EXE_EXT}"
+LOCAL_FFPROBE = BIN_DIR / f"ffprobe{_EXE_EXT}"
 
 FFMPEG_PATH = str(LOCAL_FFMPEG) if LOCAL_FFMPEG.exists() and os.access(str(LOCAL_FFMPEG), os.X_OK) else (shutil.which("ffmpeg") or "ffmpeg")
 FFPROBE_PATH = str(LOCAL_FFPROBE) if LOCAL_FFPROBE.exists() and os.access(str(LOCAL_FFPROBE), os.X_OK) else (shutil.which("ffprobe") or "ffprobe")
