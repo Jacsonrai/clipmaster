@@ -29,10 +29,12 @@ FFMPEG_PATH = str(LOCAL_FFMPEG) if LOCAL_FFMPEG.exists() and os.access(str(LOCAL
 FFPROBE_PATH = str(LOCAL_FFPROBE) if LOCAL_FFPROBE.exists() and os.access(str(LOCAL_FFPROBE), os.X_OK) else (shutil.which("ffprobe") or "ffprobe")
 
 # Faster-Whisper configuration
-# "tiny" (~75MB), "base" (~140MB), "small" (~460MB)
+# "tiny" (~75MB), "base" (~140MB), "small" (~460MB), "medium" (~1.5GB)
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 WHISPER_DEVICE = os.getenv("WHISPER_DEVICE", "cpu")
 WHISPER_COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+# Language code (e.g. "auto", "ne", "en", "hi"); "auto" lets Whisper auto-detect
+WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "auto")
 
 # Ollama & Qwen configuration
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")

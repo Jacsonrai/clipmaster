@@ -12,6 +12,7 @@ from config import (
     ACTIVE_LOGO_PATH,
     ANALYSES_DIR,
     BASE_DIR,
+    DOWNLOADS_DIR,
     EXPORTS_DIR,
     HOST,
     PORT,
@@ -30,7 +31,9 @@ from models.clip import (
     SaveSelectionRequest,
 )
 from services import (
+    analyze_music_video,
     check_ollama_availability,
+    ensure_video_source,
     export_batch_clips,
     export_clip,
     extract_video_info,
@@ -108,9 +111,12 @@ def _run_analysis_pipeline(job_id: str, req: AnalyzeRequest):
 
     try:
         # Step 1: Video metadata
-        progress_cb(5, "Connecting", f"Connecting to YouTube for URL: {req.url}", "🔗")
+        progress_cb(5, "Connecting", f"Connecting for URL: {req.url}", "🔗")
         metadata = extract_video_info(req.url, progress_cb=progress_cb)
         video_id = metadata.video_id
+        requested_mode = (req.analysis_mode or "speech").strip().lower()
+        if requested_mode not in ("speech", "music"):
+            requested_mode = "speech"
 
         # Check existing analysis cache if force_reanalyze is False
         analysis_path = ANALYSES_DIR / f"{video_id}.json"
@@ -121,21 +127,26 @@ def _run_analysis_pipeline(job_id: str, req: AnalyzeRequest):
                     cached_analysis = json.load(f)
                     cached_prompt = (cached_analysis.get("custom_prompt") or "").strip()
                     req_prompt = (req.custom_prompt or "").strip()
+                    cached_mode = (cached_analysis.get("analysis_mode") or "speech").strip().lower()
 
-                    if cached_prompt != req_prompt:
+                    if cached_prompt != req_prompt or cached_mode != requested_mode:
                         cached_matches = False
-                        logger.info(f"Cached prompt ('{cached_prompt}') differs from request ('{req_prompt}'). Re-analyzing with new criteria.")
+                        logger.info(
+                            f"Cached analysis (mode={cached_mode}, prompt='{cached_prompt}') differs from request "
+                            f"(mode={requested_mode}, prompt='{req_prompt}'). Re-analyzing."
+                        )
                     else:
-                        from services.seo_generator import enrich_clip_dict
-                        vid_title = cached_analysis.get("metadata", {}).get("title", "")
-                        modified = False
-                        for c in cached_analysis.get("clips", []):
-                            if not c.get("best_title") or not c.get("search_keywords"):
-                                enrich_clip_dict(c, vid_title)
-                                modified = True
-                        if modified:
-                            with open(analysis_path, "w", encoding="utf-8") as fw:
-                                json.dump(cached_analysis, fw, indent=2, ensure_ascii=False)
+                        if cached_mode != "music":
+                            from services.seo_generator import repair_clips_titles
+                            vid_title = cached_analysis.get("metadata", {}).get("title", "")
+                            modified = repair_clips_titles(
+                                cached_analysis.get("clips", []),
+                                video_title=vid_title,
+                                custom_prompt=cached_prompt,
+                            )
+                            if modified:
+                                with open(analysis_path, "w", encoding="utf-8") as fw:
+                                    json.dump(cached_analysis, fw, indent=2, ensure_ascii=False)
                         progress_cb(100, "Cache Hit", f"Loaded previously analyzed project ({len(cached_analysis.get('clips', []))} clips)", "⚡")
                         result = AnalysisResult(**cached_analysis)
                         job.complete(result)
@@ -143,20 +154,55 @@ def _run_analysis_pipeline(job_id: str, req: AnalyzeRequest):
             except Exception as e:
                 logger.warning(f"Error loading existing analysis: {e}")
 
+        # Music / Chorus Mode: analyze audio waveform directly without Whisper/Ollama
+        if requested_mode == "music":
+            audio_source = get_or_download_audio_source(url=metadata.url, video_id=video_id, progress_cb=progress_cb)
+            wav_path = prepare_wav_for_transcription(audio_source_path=audio_source, video_id=video_id, progress_cb=progress_cb)
+            result = analyze_music_video(
+                wav_path=wav_path,
+                metadata=metadata,
+                min_duration=req.min_duration or 20.0,
+                max_duration=req.max_duration or 90.0,
+                preferred_min=req.preferred_min or 30.0,
+                preferred_max=req.preferred_max or 60.0,
+                custom_prompt=req.custom_prompt,
+                cleanup_wav=True,
+                progress_cb=progress_cb,
+            )
+            job.complete(result)
+            return
+
         # Step 2 & 3: Audio & Transcription
+        from services.transcription_service import normalize_language_code
+        requested_lang = normalize_language_code(req.language)
         transcript_path = TRANSCRIPTS_DIR / f"{video_id}.json"
+        use_cached_transcript = False
         if transcript_path.exists():
-            progress_cb(35, "Transcript Cache", "Reusing previously generated speech transcript", "📄")
-            with open(transcript_path, "r", encoding="utf-8") as f:
-                from models.clip import FullTranscript
-                transcript = FullTranscript(**json.load(f))
-        else:
+            try:
+                with open(transcript_path, "r", encoding="utf-8") as f:
+                    from models.clip import FullTranscript
+                    cached_t = FullTranscript(**json.load(f))
+                if requested_lang and (cached_t.language or "").lower() != requested_lang:
+                    logger.info(
+                        f"Cached transcript language '{cached_t.language}' != requested '{requested_lang}'; re-transcribing."
+                    )
+                    cached_matches = False
+                else:
+                    progress_cb(35, "Transcript Cache", "Reusing previously generated speech transcript", "📄")
+                    transcript = cached_t
+                    use_cached_transcript = True
+            except Exception as e:
+                logger.warning(f"Error reading cached transcript: {e}")
+
+        if not use_cached_transcript:
             audio_source = get_or_download_audio_source(url=metadata.url, video_id=video_id, progress_cb=progress_cb)
             wav_path = prepare_wav_for_transcription(audio_source_path=audio_source, video_id=video_id, progress_cb=progress_cb)
             transcript = get_or_create_transcript(
                 wav_path=wav_path,
                 video_id=video_id,
                 duration=metadata.duration,
+                language=requested_lang,
+                force_retranscribe=bool(requested_lang),
                 cleanup_wav=True,
                 progress_cb=progress_cb,
             )
@@ -223,6 +269,21 @@ async def analyze_video(req: AnalyzeRequest):
     """Synchronous fallback analysis endpoint."""
     metadata = extract_video_info(req.url)
     video_id = metadata.video_id
+    requested_mode = (req.analysis_mode or "speech").strip().lower()
+
+    if requested_mode == "music":
+        audio_source = get_or_download_audio_source(url=metadata.url, video_id=video_id)
+        wav_path = prepare_wav_for_transcription(audio_source_path=audio_source, video_id=video_id)
+        return analyze_music_video(
+            wav_path=wav_path,
+            metadata=metadata,
+            min_duration=req.min_duration or 20.0,
+            max_duration=req.max_duration or 90.0,
+            preferred_min=req.preferred_min or 30.0,
+            preferred_max=req.preferred_max or 60.0,
+            custom_prompt=req.custom_prompt,
+            cleanup_wav=True,
+        )
 
     transcript_path = TRANSCRIPTS_DIR / f"{video_id}.json"
     if transcript_path.exists():
@@ -236,6 +297,7 @@ async def analyze_video(req: AnalyzeRequest):
             wav_path=wav_path,
             video_id=video_id,
             duration=metadata.duration,
+            language=req.language,
             cleanup_wav=True,
         )
 
@@ -280,11 +342,13 @@ async def get_analysis(video_id: str):
         raise HTTPException(status_code=404, detail="Analysis not found")
     with open(filepath, "r", encoding="utf-8") as f:
         data = json.load(f)
-    from services.seo_generator import enrich_clip_dict
-    vid_title = data.get("metadata", {}).get("title", "")
-    for c in data.get("clips", []):
-        if not c.get("best_title") or not c.get("search_keywords"):
-            enrich_clip_dict(c, vid_title)
+    if data.get("analysis_mode") != "music":
+        from services.seo_generator import repair_clips_titles
+        vid_title = data.get("metadata", {}).get("title", "")
+        cached_prompt = data.get("custom_prompt") or ""
+        if repair_clips_titles(data.get("clips", []), video_title=vid_title, custom_prompt=cached_prompt):
+            with open(filepath, "w", encoding="utf-8") as fw:
+                json.dump(data, fw, indent=2, ensure_ascii=False)
     return data
 
 
@@ -321,7 +385,7 @@ async def get_transcript(video_id: str):
 
 @app.post("/api/clips/export")
 async def export_single_clip(req: ExportClipRequest):
-    """Exports a single clip segment as an MP4 video with optional logo, visual hook, and captions."""
+    """Exports a single clip segment as an MP4 video with optional facecam split, logo, visual hook, and captions."""
     try:
         res = export_clip(
             video_id=req.video_id,
@@ -338,6 +402,8 @@ async def export_single_clip(req: ExportClipRequest):
             hook_accent_color=req.hook_accent_color,
             hook_duration=req.hook_duration,
             use_captions=req.use_captions,
+            facecam_placement=req.facecam_placement,
+            facecam_corner=req.facecam_corner,
         )
         return res
     except ValueError as ve:
@@ -349,7 +415,7 @@ async def export_single_clip(req: ExportClipRequest):
 
 @app.post("/api/clips/export-batch")
 async def export_clips_batch(req: ExportBatchRequest):
-    """Exports multiple clips and bundles them into a zip archive with optional logo, visual hook, and captions."""
+    """Exports multiple clips and bundles them into a zip archive with optional facecam split, logo, visual hook, and captions."""
     try:
         res = export_batch_clips(
             video_id=req.video_id,
@@ -362,6 +428,8 @@ async def export_clips_batch(req: ExportBatchRequest):
             hook_accent_color=req.hook_accent_color,
             hook_duration=req.hook_duration,
             use_captions=req.use_captions,
+            facecam_placement=req.facecam_placement,
+            facecam_corner=req.facecam_corner,
         )
         return res
     except ValueError as ve:
@@ -369,6 +437,58 @@ async def export_clips_batch(req: ExportBatchRequest):
     except Exception as e:
         logger.error(f"Error in batch export: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Batch export failed: {str(e)}")
+
+
+@app.get("/api/video/{video_id}/stream")
+async def stream_local_video(video_id: str):
+    """
+    Streams the locally downloaded video file (MP4/WebM) for in-browser HTML5 preview
+    of non-YouTube sources like Facebook videos.
+    """
+    safe_id = Path(video_id).name
+    try:
+        video_path = ensure_video_source(safe_id)
+    except Exception as e:
+        raise HTTPException(status_code=404, detail=f"Video source unavailable: {e}")
+
+    ext = video_path.suffix.lower()
+    media_type = "video/webm" if ext == ".webm" else "video/mp4"
+    return FileResponse(str(video_path), media_type=media_type)
+
+
+@app.get("/api/video/{video_id}/detect-facecam")
+async def check_video_facecam(video_id: str, corner: str = "auto"):
+    """Checks whether a locally downloaded video contains a streamer facecam PiP overlay."""
+    from services.facecam_detector import detect_facecam_cached
+    from utils.ffmpeg_utils import has_video_stream
+
+    candidates = [
+        DOWNLOADS_DIR / f"{video_id}_video.mp4",
+        DOWNLOADS_DIR / f"{video_id}.mp4",
+        DOWNLOADS_DIR / f"{video_id}_video.webm",
+        DOWNLOADS_DIR / f"{video_id}.mkv",
+        DOWNLOADS_DIR / f"{video_id}.webm",
+    ]
+    video_file = None
+    for cand in candidates:
+        if cand.exists() and cand.stat().st_size > 1024 * 50 and has_video_stream(str(cand)):
+            video_file = cand
+            break
+
+    if not video_file:
+        return {
+            "video_id": video_id,
+            "video_available": False,
+            "detected": None,
+            "message": "Video will be auto-checked for streamer facecam during export.",
+        }
+
+    info = detect_facecam_cached(str(video_file), corner_override=corner or "auto")
+    return {
+        "video_id": video_id,
+        "video_available": True,
+        **info,
+    }
 
 
 @app.get("/api/clips/download/{filename}")

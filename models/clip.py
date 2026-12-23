@@ -24,6 +24,7 @@ class VideoMetadata(BaseModel):
     thumbnail: str
     channel: Optional[str] = None
     description: Optional[str] = None
+    source: str = "youtube"  # "youtube" or "facebook"
 
 
 class RawClipSuggestion(BaseModel):
@@ -57,12 +58,15 @@ class AnalysisResult(BaseModel):
     analyzed_at: str
     model_used: str = "qwen2.5:0.5b"
     custom_prompt: Optional[str] = None
+    analysis_mode: str = "speech"  # "speech" or "music"
     status: str = "completed"
 
 
 class AnalyzeRequest(BaseModel):
     url: str
     custom_prompt: Optional[str] = None
+    language: Optional[str] = None  # "auto" (default), "ne", "en", "hi", etc.
+    analysis_mode: str = "speech"  # "speech" (Whisper + Qwen) or "music" (Chorus / Beat Drop)
     min_duration: Optional[float] = None
     max_duration: Optional[float] = None
     preferred_min: Optional[float] = None
@@ -82,7 +86,9 @@ class ExportClipRequest(BaseModel):
     start_time: float
     end_time: float
     title: Optional[str] = "clip"
-    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "original"
+    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "facecam_split", "original"
+    facecam_placement: str = "top"  # "top" (cam top / play bottom) or "bottom" (play top / cam bottom)
+    facecam_corner: str = "auto"  # "auto", "top_left", "mid_left", "bottom_left", "top_right", "mid_right", "bottom_right"
     use_logo: bool = False
     logo_position: str = "top_right"  # "top_right", "top_left", "bottom_right", "bottom_left"
     logo_opacity: float = 0.9
@@ -95,7 +101,9 @@ class ExportClipRequest(BaseModel):
 
 class ExportBatchRequest(BaseModel):
     video_id: str
-    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "original"
+    format_type: str = "shorts_vertical"  # "shorts_vertical", "crop_vertical", "facecam_split", "original"
+    facecam_placement: str = "top"
+    facecam_corner: str = "auto"
     clip_ids: Optional[List[str]] = None
     use_logo: bool = False
     logo_position: str = "top_right"

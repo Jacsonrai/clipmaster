@@ -28,12 +28,12 @@
         <section class="card input-card">
             <form id="analyze-form" class="url-input-form">
                 <div class="input-group">
-                    <label for="youtube-url">YouTube Video URL</label>
+                    <label for="youtube-url">YouTube or Facebook Video URL</label>
                     <div class="input-with-button">
                         <input 
                             type="text" 
                             id="youtube-url" 
-                            placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..." 
+                            placeholder="https://www.youtube.com/watch?v=... or https://www.facebook.com/watch/?v=..." 
                             required
                             autocomplete="off"
                         >
@@ -42,6 +42,18 @@
                             <span class="spinner hidden" id="analyze-spinner"></span>
                         </button>
                     </div>
+                </div>
+
+                <!-- Clip Mode Selector (Speech vs Music/Chorus) -->
+                <div class="input-group" style="margin-top: 10px;">
+                    <div class="label-with-hint">
+                        <label for="analysis-mode">🎛️ Clip Detection Mode</label>
+                        <span class="input-hint-sub">Use Music / Chorus mode for songs & music videos; Speech mode for talking videos</span>
+                    </div>
+                    <select id="analysis-mode" style="width: 100%; padding: 10px 12px; border-radius: 8px; background: var(--bg-input, #1e293b); color: var(--text-primary, #f8fafc); border: 1px solid var(--border-color, #334155);">
+                        <option value="speech" selected>🎙️ Speech / Talking Mode (Podcasts, Vlogs, Interviews, Comedy)</option>
+                        <option value="music">🎵 Music / Chorus Mode (Songs, Music Videos, Beat Drops & Dance Hooks)</option>
+                    </select>
                 </div>
 
                 <!-- Custom Focus / What to look for Section -->
@@ -96,6 +108,15 @@
                         <div class="setting-item">
                             <label for="model-name">Ollama Model</label>
                             <input type="text" id="model-name" value="qwen2.5:0.5b" placeholder="qwen2.5:0.5b or qwen3">
+                        </div>
+                        <div class="setting-item">
+                            <label for="video-language">Video Language</label>
+                            <select id="video-language">
+                                <option value="auto" selected>🌍 Auto-Detect</option>
+                                <option value="ne">🇳🇵 Nepali (नेपाली)</option>
+                                <option value="en">🇺🇸 English</option>
+                                <option value="hi">🇮🇳 Hindi (हिन्दी)</option>
+                            </select>
                         </div>
                     </div>
                 </details>
@@ -155,6 +176,7 @@
             </div>
             <div class="player-wrapper">
                 <div id="yt-player"></div>
+                <video id="local-video-player" class="hidden" controls playsinline style="width: 100%; height: 100%; background: #000;"></video>
             </div>
             <div class="player-controls">
                 <button id="play-current-btn" class="btn btn-sm btn-primary">▶ Play Selection</button>
@@ -194,6 +216,7 @@
                         <label for="global-format-select">Format:</label>
                         <select id="global-format-select">
                             <option value="shorts_vertical">📱 Shorts 9:16 (Blur BG)</option>
+                            <option value="facecam_split">🎭 Shorts 9:16 (Facecam + Gameplay Split)</option>
                             <option value="crop_vertical">📱 Shorts 9:16 (Center Crop)</option>
                             <option value="original">🖥️ Original 16:9</option>
                         </select>
@@ -204,6 +227,35 @@
                     <button id="save-selections-btn" class="btn btn-secondary">
                         💾 Save
                     </button>
+                </div>
+            </div>
+
+            <!-- Streamer Facecam Split-Screen Options Bar -->
+            <div id="facecam-split-card" class="watermark-card facecam-split-card hidden">
+                <div class="watermark-header">
+                    <span class="watermark-toggle-text">🎭 Streamer Facecam + Gameplay Split Screen</span>
+                    <span id="facecam-status-badge" class="badge-subtle">Checking facecam...</span>
+                </div>
+                <div class="watermark-controls-grid">
+                    <div class="watermark-config-item">
+                        <label for="facecam-placement-select">Screen Layout:</label>
+                        <select id="facecam-placement-select">
+                            <option value="top" selected>⬆️ Cam on Top / Video on Bottom</option>
+                            <option value="bottom">⬇️ Video on Top / Cam on Bottom</option>
+                        </select>
+                    </div>
+                    <div class="watermark-config-item">
+                        <label for="facecam-corner-select">Facecam Source:</label>
+                        <select id="facecam-corner-select">
+                            <option value="auto" selected>🤖 Auto-Detect Facecam (Fallback to Blur BG if none)</option>
+                            <option value="top_left">↖️ Top-Left Cam</option>
+                            <option value="mid_left">⬅️ Mid-Left Cam</option>
+                            <option value="bottom_left">↙️ Bottom-Left Cam</option>
+                            <option value="top_right">↗️ Top-Right Cam</option>
+                            <option value="mid_right">➡️ Mid-Right Cam</option>
+                            <option value="bottom_right">↘️ Bottom-Right Cam</option>
+                        </select>
+                    </div>
                 </div>
             </div>
 

@@ -15,7 +15,8 @@ def test_home_page():
     resp = client.get("/")
     assert resp.status_code == 200
     assert "AI Clip Selection Engine" in resp.text
-    assert "YouTube Video URL" in resp.text
+    assert "YouTube or Facebook Video URL" in resp.text
+    assert "Music / Chorus Mode" in resp.text
     print("✓ Home page loaded successfully!")
 
 
@@ -160,13 +161,64 @@ def test_custom_prompt_api():
     assert "job_id" in data
     assert data["status"] == "started"
 
-    # Test home page has custom prompt textarea
+    # Test home page has custom prompt textarea and facecam split option
     home_resp = client.get("/")
     assert home_resp.status_code == 200
     assert "custom-prompt" in home_resp.text
     assert "What to look for in this video" in home_resp.text
     assert "Kai Cenat" in home_resp.text
+    assert "facecam_split" in home_resp.text
     print("✓ Custom Prompt API and Home Page elements passed!")
+
+
+def test_facecam_split_export_and_detect_api():
+    print("--> Testing Facecam Detect & Split-Screen Export API endpoints...")
+    import subprocess
+    from config import DOWNLOADS_DIR, FFMPEG_PATH
+
+    test_vid_id = "dummy_pip_vid"
+    test_video_path = DOWNLOADS_DIR / f"{test_vid_id}_video.mp4"
+    cmd = [
+        FFMPEG_PATH, "-y",
+        "-f", "lavfi", "-i", "testsrc2=duration=4:size=1280x720:rate=15",
+        "-f", "lavfi", "-i", "color=c=#243248:s=320x180:d=4:r=15",
+        "-f", "lavfi", "-i", "color=c=#d69974:s=110x130:d=4:r=15",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+        "-filter_complex",
+        "[1:v][2:v]overlay=x='105+18*sin(t*4)':y=25[cam];[0:v][cam]overlay=0:0[v]",
+        "-map", "[v]", "-map", "3:a",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+        str(test_video_path),
+    ]
+    subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+
+    try:
+        detect_resp = client.get(f"/api/video/{test_vid_id}/detect-facecam")
+        assert detect_resp.status_code == 200
+        d_data = detect_resp.json()
+        assert d_data["video_available"] is True
+        assert d_data["detected"] is True
+
+        export_resp = client.post("/api/clips/export", json={
+            "video_id": test_vid_id,
+            "clip_id": "clip_cam_1",
+            "start_time": 0.5,
+            "end_time": 3.0,
+            "title": "Streamer Facecam Reaction",
+            "format_type": "facecam_split",
+            "facecam_placement": "bottom",
+            "facecam_corner": "auto",
+        })
+        assert export_resp.status_code == 200, f"Facecam export failed: {export_resp.text}"
+        exp = export_resp.json()
+        assert exp["facecam_detected"] is True
+        assert exp["format_type"] == "facecam_split"
+        assert exp["facecam_placement"] == "bottom"
+    finally:
+        if test_video_path.exists():
+            test_video_path.unlink()
+
+    print("✓ Facecam Detect & Split-Screen Export API tests passed!")
 
 
 if __name__ == "__main__":
@@ -176,4 +228,5 @@ if __name__ == "__main__":
     test_export_endpoints()
     test_logo_endpoints()
     test_custom_prompt_api()
+    test_facecam_split_export_and_detect_api()
     print("\nALL API ENDPOINT TESTS PASSED SUCCESSFULLY! ✨")

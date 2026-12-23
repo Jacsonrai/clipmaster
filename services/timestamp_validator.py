@@ -4,7 +4,13 @@ from typing import List, Optional
 
 from config import MAX_CLIP_DURATION, MIN_CLIP_DURATION
 from models.clip import ClipItem, FullTranscript, TranscriptSegment
-from services.seo_generator import generate_clip_seo_metadata
+from services.seo_generator import (
+    _derive_clip_title,
+    _keywords_need_repair,
+    _sentence_candidates_from_transcript,
+    generate_clip_seo_metadata,
+    is_generic_or_copied_title,
+)
 from utils.ffmpeg_utils import parse_timestamp
 
 logger = logging.getLogger(__name__)
@@ -16,6 +22,8 @@ def validate_and_snap_clip(
     min_duration: float = MIN_CLIP_DURATION,
     max_duration: float = MAX_CLIP_DURATION,
     video_duration: Optional[float] = None,
+    video_title: str = "",
+    custom_prompt: str = "",
 ) -> Optional[ClipItem]:
     """
     Validates a raw clip dictionary from LLM output:
@@ -72,11 +80,29 @@ def validate_and_snap_clip(
             end=snapped_end,
         )
 
-        title = str(raw_clip.get("title") or "Engaging Moment").strip()
-        hook = str(raw_clip.get("hook") or "Watch this interesting moment").strip()
+        raw_title = str(raw_clip.get("title") or "").strip()
+        raw_hook = str(raw_clip.get("hook") or "").strip()
         description = str(raw_clip.get("description") or "").strip()
         reason = str(raw_clip.get("reason") or "Strong standalone content").strip()
         category = str(raw_clip.get("category") or "General").strip()
+
+        resolved_video_title = video_title or transcript.video_id
+
+        # Repair hook if missing or copied from prompt examples
+        if not raw_hook or is_generic_or_copied_title(raw_hook, resolved_video_title, custom_prompt):
+            hook_cands = _sentence_candidates_from_transcript(clip_text)
+            hook = hook_cands[0][:100] if hook_cands else (clip_text[:95].strip() or "Watch this moment")
+        else:
+            hook = raw_hook
+
+        # Derive scenario-specific title if raw_title is generic, copied, or degenerate
+        title = _derive_clip_title(
+            raw_title=raw_title,
+            hook=hook,
+            transcript_text=clip_text,
+            video_title=resolved_video_title,
+            custom_prompt=custom_prompt,
+        )
 
         # Sanitize quality scores
         viral_score = _clamp_score(raw_clip.get("viral_score", 75), 0.0, 100.0)
@@ -90,17 +116,21 @@ def validate_and_snap_clip(
         if isinstance(search_keywords, str):
             search_keywords = [k.strip() for k in search_keywords.split(",") if k.strip()]
 
-        if not best_title or not search_keywords:
+        needs_best = not best_title or is_generic_or_copied_title(str(best_title), resolved_video_title, custom_prompt)
+        needs_kws = _keywords_need_repair(search_keywords)
+
+        if needs_best or needs_kws:
             gen_title, gen_keywords = generate_clip_seo_metadata(
                 title=title,
                 hook=hook,
                 transcript_text=clip_text,
-                video_title=transcript.video_id,
+                video_title=resolved_video_title,
                 category=category,
+                custom_prompt=custom_prompt,
             )
-            if not best_title:
+            if needs_best:
                 best_title = gen_title
-            if not search_keywords:
+            if needs_kws:
                 search_keywords = gen_keywords
 
         clip_id = f"clip_{uuid.uuid4().hex[:8]}"

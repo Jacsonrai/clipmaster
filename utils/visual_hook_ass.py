@@ -1,11 +1,15 @@
 import json
 import logging
 import re
+import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
+
+_cached_devanagari_fonts: Optional[List[str]] = None
 
 # ASS colors are in &HAABBGGRR& format (Alpha, Blue, Green, Red)
 ACCENT_COLORS: Dict[str, str] = {
@@ -25,14 +29,121 @@ STOPWORDS = {
     "he", "she", "my", "your", "our", "their", "me", "him", "her", "us",
     "do", "does", "did", "have", "has", "had", "will", "would", "can", "could",
     "just", "very", "really", "actually", "basically", "literally", "not", "no",
+    # Nepali stopwords
+    "र", "छ", "छन्", "छु", "हो", "पनि", "त", "को", "मा", "ले", "का", "की",
+    "के", "यो", "त्यो", "म", "तिमी", "हामी", "उनी", "भने", "अनि", "तर", "वा", "नै",
 }
 
 
-def get_font_palette() -> Tuple[str, List[Tuple[str, str]]]:
+def has_devanagari(text: Optional[str]) -> bool:
+    """Returns True if text contains any Devanagari Unicode characters (Nepali/Hindi)."""
+    if not text:
+        return False
+    return any("\u0900" <= ch <= "\u097F" for ch in text)
+
+
+def split_grapheme_clusters(text: str) -> List[str]:
+    """
+    Splits text into visual grapheme clusters so typewriter effects do not break
+    Devanagari combining marks (matras, anusvara, chandrabindu) or virama (halant) conjuncts.
+    """
+    if not text:
+        return []
+    clusters: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        cluster = text[i]
+        i += 1
+        while i < n:
+            ch = text[i]
+            cat = unicodedata.category(ch)
+            # Attach combining marks (Mn, Mc), nukta, ZWJ/ZWNJ
+            if cat in ("Mn", "Mc") or ch in ("\u200D", "\u200C"):
+                cluster += ch
+                i += 1
+                # If previous char was Devanagari virama/halant (\u094D), also attach the following consonant
+                if ch == "\u094D" and i < n and "\u0915" <= text[i] <= "\u0939":
+                    cluster += text[i]
+                    i += 1
+            else:
+                break
+        clusters.append(cluster)
+    return clusters
+
+
+def _detect_linux_devanagari_fonts() -> List[str]:
+    """Detects installed Devanagari-capable fonts via fontconfig on Linux."""
+    global _cached_devanagari_fonts
+    if _cached_devanagari_fonts is not None:
+        return _cached_devanagari_fonts
+
+    preferred = [
+        "Noto Sans Devanagari",
+        "Kalimati",
+        "Lohit Devanagari",
+        "FreeSans",
+        "Samyak Devanagari",
+        "FreeSerif",
+        "Gargi",
+        "Nakula",
+        "Sahadeva",
+    ]
+    installed: set[str] = set()
+    try:
+        res = subprocess.run(
+            ["fc-list", ":lang=ne", "family"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            timeout=3,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                for fam in line.split(","):
+                    name = fam.strip()
+                    if name:
+                        installed.add(name)
+    except Exception:
+        pass
+
+    found = [f for f in preferred if f in installed]
+    if not found:
+        found = ["Noto Sans Devanagari", "FreeSans", "FreeSerif"]
+    _cached_devanagari_fonts = found
+    return found
+
+
+def get_font_palette(use_devanagari: bool = False) -> Tuple[str, List[Tuple[str, str]]]:
     """
     Returns (primary_bold_font, list of (font_name, extra_ass_tags))
     tailored for Windows or Linux so libass renders crisp contrasting fonts.
+    When `use_devanagari=True`, uses Devanagari-capable fonts so Nepali script renders cleanly.
     """
+    if use_devanagari:
+        if sys.platform == "win32":
+            primary = "Nirmala UI"
+            cycle = [
+                ("Nirmala UI", r"\b1"),
+                ("Mangal", r"\b1\fscx96"),
+                ("Kokila", r"\b1\fscx105"),
+                ("Aparajita", r"\b1\i1"),
+                ("Utsaah", r"\b1\fscx95"),
+                ("Nirmala UI", r"\b1"),
+            ]
+            return primary, cycle
+        else:
+            dev_fonts = _detect_linux_devanagari_fonts()
+            primary = dev_fonts[0]
+            style_mods = [r"\b1", r"\b1\fscx95", r"\b1\fscx105", r"\b1\i1", r"\b1\fscx92", r"\b1\fscx106"]
+            cycle: List[Tuple[str, str]] = []
+            for idx in range(max(6, len(dev_fonts))):
+                fname = dev_fonts[idx % len(dev_fonts)]
+                mod = style_mods[idx % len(style_mods)]
+                cycle.append((fname, mod))
+            cycle.append((primary, r"\b1"))
+            return primary, cycle
+
     if sys.platform == "win32":
         primary = "Impact"
         cycle = [
@@ -143,8 +254,8 @@ def build_hook_lines(
             source = next((c for c in candidates if c), "WATCH THIS")
 
     # Take first sentence / clause and cap at 6 words so it looks bold & readable
-    first_clause = re.split(r"[.!?;\u2014]+", source)[0].strip() or source
-    words = [w.strip(",:;()[]{}\"'") for w in first_clause.split()]
+    first_clause = re.split(r"[.!?।॥;\u2014]+", source)[0].strip() or source
+    words = [w.strip(",:;()[]{}\"'।॥") for w in first_clause.split()]
     words = [w for w in words if w]
     if len(words) > 6:
         words = words[:6]
@@ -163,7 +274,7 @@ def build_hook_lines(
     best_idx = len(upper_words) // 2
     best_score = -1.0
     for idx, w in enumerate(upper_words):
-        clean_low = re.sub(r"[^a-z0-9]", "", w.lower())
+        clean_low = re.sub(r"[^a-z0-9\u0900-\u097F]", "", w.lower())
         if not clean_low:
             continue
         is_stop = clean_low in STOPWORDS
@@ -269,6 +380,7 @@ def generate_clip_ass_file(
     transcript_path: Optional[Path] = None,
     clip_start: float = 0.0,
     clip_end: float = 30.0,
+    facecam_placement: str = "top",
 ) -> Path:
     """
     Generates an ASS subtitle file containing:
@@ -276,15 +388,56 @@ def generate_clip_ass_file(
          hero word locking into bright accent color, pop-in bottom line).
       2) Optional dynamic spoken captions synced from the video's Whisper transcript.
     """
-    is_vertical = format_type in ("shorts_vertical", "crop_vertical")
+    is_vertical = format_type in ("shorts_vertical", "crop_vertical", "facecam_split")
     play_res_x = 1080 if is_vertical else 1920
     play_res_y = 1920 if is_vertical else 1080
 
-    primary_font, font_cycle = get_font_palette()
+    # Pre-compute visual hook lines and caption chunks to detect Devanagari script for font selection
+    top_line, hero_word, bottom_line = ("", "", "")
+    if use_visual_hook:
+        top_line, hero_word, bottom_line = build_hook_lines(
+            custom_text=hook_text,
+            hook=clip_hook,
+            title=clip_title,
+            transcript_text=clip_transcript_text,
+        )
+
+    caption_chunks: List[Tuple[float, float, str]] = []
+    if use_captions and transcript_path:
+        caption_chunks = _extract_caption_chunks(
+            transcript_path=transcript_path,
+            clip_start=clip_start,
+            clip_end=clip_end,
+            max_words_per_chunk=2,
+        )
+
+    needs_devanagari = (
+        has_devanagari(top_line)
+        or has_devanagari(hero_word)
+        or has_devanagari(bottom_line)
+        or any(has_devanagari(c_text) for _, _, c_text in caption_chunks)
+    )
+    primary_font, font_cycle = get_font_palette(use_devanagari=needs_devanagari)
     accent_ass = ACCENT_COLORS.get((hook_accent_color or "yellow").lower(), ACCENT_COLORS["yellow"])
 
     # Layout sizing based on aspect ratio
-    if format_type == "shorts_vertical":
+    if format_type == "facecam_split":
+        cx = 540
+        top_size = 76
+        hero_size = 132
+        bot_size = 92
+        line_gap_top = 106
+        line_gap_bot = 112
+        caption_size = 86
+        if facecam_placement == "bottom":
+            # Gameplay on top (0..1100), facecam on bottom (1100..1920)
+            base_y = 280
+            caption_y = 970
+        else:
+            # Facecam on top (0..820), gameplay on bottom (820..1920)
+            base_y = 980
+            caption_y = 1480
+    elif format_type == "shorts_vertical":
         # Upper blurred zone (y=0..656) above the centered 16:9 video
         cx = 540
         top_size = 76
@@ -339,13 +492,6 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     events: List[str] = []
 
     if use_visual_hook:
-        top_line, hero_word, bottom_line = build_hook_lines(
-            custom_text=hook_text,
-            hook=clip_hook,
-            title=clip_title,
-            transcript_text=clip_transcript_text,
-        )
-
         # Dynamically shrink font sizes if a line is long so it never clips horizontally
         if len(top_line) > 16:
             top_size = int(top_size * 16 / len(top_line))
@@ -374,28 +520,28 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             y_hero = base_y
             y_bot = base_y
 
-        # --- Line 1: Typewriter effect with '|' cursor ---
+        # --- Line 1: Typewriter effect with '|' cursor (grapheme-cluster safe for Devanagari) ---
         hero_start = 0.05
         if top_line:
             type_start = 0.05
             type_total = 0.60
-            chars = list(top_line)
-            step = type_total / max(1, len(chars) + 1)
+            clusters = split_grapheme_clusters(top_line)
+            step = type_total / max(1, len(clusters) + 1)
 
             # Initial blinking cursor
             events.append(
                 f"Dialogue: 2,{format_ass_time(type_start)},{format_ass_time(type_start + step)},HookTop,,0,0,0,,"
                 f"{{\\an5\\pos({cx},{y_top})\\fs{top_size}}}|"
             )
-            for idx in range(1, len(chars) + 1):
+            for idx in range(1, len(clusters) + 1):
                 t0 = type_start + idx * step
                 t1 = t0 + step
-                partial = escape_ass_text("".join(chars[:idx]))
+                partial = escape_ass_text("".join(clusters[:idx]))
                 events.append(
                     f"Dialogue: 2,{format_ass_time(t0)},{format_ass_time(t1)},HookTop,,0,0,0,,"
                     f"{{\\an5\\pos({cx},{y_top})\\fs{top_size}}}{partial}|"
                 )
-            solid_start = type_start + (len(chars) + 1) * step
+            solid_start = type_start + (len(clusters) + 1) * step
             events.append(
                 f"Dialogue: 2,{format_ass_time(solid_start)},{format_ass_time(hook_end)},HookTop,,0,0,0,,"
                 f"{{\\an5\\pos({cx},{y_top})\\fs{top_size}\\fad(0,250)}}{escape_ass_text(top_line)}"
@@ -436,13 +582,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             )
 
     # --- Optional Dynamic Spoken Captions ---
-    if use_captions and transcript_path:
-        caption_chunks = _extract_caption_chunks(
-            transcript_path=transcript_path,
-            clip_start=clip_start,
-            clip_end=clip_end,
-            max_words_per_chunk=2,
-        )
+    if use_captions and caption_chunks:
         for c_start, c_end, c_text in caption_chunks:
             escaped_c = escape_ass_text(c_text)
             events.append(

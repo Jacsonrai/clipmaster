@@ -1,5 +1,6 @@
 // State variables
 let currentVideoId = null;
+let currentVideoSource = 'youtube';
 let currentClips = [];
 let ytPlayer = null;
 let playerCheckInterval = null;
@@ -35,6 +36,8 @@ const reanalyzeBtn = document.getElementById('reanalyze-btn');
 const viewTranscriptBtn = document.getElementById('view-transcript-btn');
 
 const playerSection = document.getElementById('player-section');
+const localVideoPlayer = document.getElementById('local-video-player');
+const ytPlayerContainer = document.getElementById('yt-player');
 const playerClipTag = document.getElementById('player-clip-tag');
 const playerTimeDisplay = document.getElementById('player-time-display');
 const playCurrentBtn = document.getElementById('play-current-btn');
@@ -85,6 +88,12 @@ const hookAccentColorSelect = document.getElementById('hook-accent-color-select'
 const hookDurationSelect = document.getElementById('hook-duration-select');
 const customHookTextInput = document.getElementById('custom-hook-text-input');
 
+// Streamer Facecam Split-Screen Elements
+const facecamSplitCard = document.getElementById('facecam-split-card');
+const facecamPlacementSelect = document.getElementById('facecam-placement-select');
+const facecamCornerSelect = document.getElementById('facecam-corner-select');
+const facecamStatusBadge = document.getElementById('facecam-status-badge');
+
 // Initialize on page load
 document.addEventListener('DOMContentLoaded', () => {
     checkSystemHealth();
@@ -102,13 +111,17 @@ function setupEventListeners() {
     closeModalBtn.addEventListener('click', () => transcriptModal.classList.add('hidden'));
 
     playCurrentBtn.addEventListener('click', () => {
-        if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
+        if (currentVideoSource !== 'youtube' && localVideoPlayer) {
+            localVideoPlayer.play();
+        } else if (ytPlayer && typeof ytPlayer.playVideo === 'function') {
             ytPlayer.playVideo();
         }
     });
 
     stopPlayerBtn.addEventListener('click', () => {
-        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+        if (currentVideoSource !== 'youtube' && localVideoPlayer) {
+            localVideoPlayer.pause();
+        } else if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
             ytPlayer.pauseVideo();
         }
     });
@@ -159,6 +172,18 @@ function setupEventListeners() {
                 visualHookControls.classList.remove('hidden');
             } else {
                 visualHookControls.classList.add('hidden');
+            }
+        });
+    }
+
+    // Format Selector / Facecam Split UI Listener
+    if (globalFormatSelect) {
+        globalFormatSelect.addEventListener('change', handleFormatChange);
+    }
+    if (facecamCornerSelect) {
+        facecamCornerSelect.addEventListener('change', () => {
+            if (globalFormatSelect && globalFormatSelect.value === 'facecam_split') {
+                checkFacecamAvailability();
             }
         });
     }
@@ -323,6 +348,10 @@ async function triggerAnalysis(forceReanalyze = false) {
     const prefMax = parseFloat(document.getElementById('pref-max-duration').value) || 60;
     const maxDur = parseFloat(document.getElementById('max-duration').value) || 90;
     const modelName = document.getElementById('model-name').value.trim() || undefined;
+    const videoLanguageEl = document.getElementById('video-language');
+    const videoLanguage = videoLanguageEl ? videoLanguageEl.value : 'auto';
+    const analysisModeEl = document.getElementById('analysis-mode');
+    const analysisMode = analysisModeEl ? analysisModeEl.value : 'speech';
     const customPrompt = customPromptInput ? customPromptInput.value.trim() : '';
 
     try {
@@ -333,6 +362,8 @@ async function triggerAnalysis(forceReanalyze = false) {
             body: JSON.stringify({
                 url: url,
                 custom_prompt: customPrompt || null,
+                language: videoLanguage,
+                analysis_mode: analysisMode,
                 min_duration: minDur,
                 max_duration: maxDur,
                 preferred_min: prefMin,
@@ -469,19 +500,22 @@ function setLoadingState(loading) {
 // Render Results
 function renderAnalysisResults(result) {
     currentVideoId = result.video_id;
+    currentVideoSource = (result.metadata && result.metadata.source) ? result.metadata.source : 'youtube';
     currentClips = result.clips;
 
     // Populate Metadata Card
     const meta = result.metadata;
-    videoThumb.src = meta.thumbnail;
+    videoThumb.src = meta.thumbnail || '';
     videoTitle.textContent = meta.title;
     videoDurationBadge.textContent = `⏱️ Duration: ${formatTime(meta.duration)}`;
-    videoChannelBadge.textContent = `👤 ${meta.channel || 'Creator'}`;
+    const sourceBadge = currentVideoSource === 'facebook' ? '📘 Facebook • ' : '';
+    const modeBadge = result.analysis_mode === 'music' ? '🎵 Music Mode • ' : '';
+    videoChannelBadge.textContent = `${sourceBadge}${modeBadge}👤 ${meta.channel || 'Creator'}`;
     videoClipsCountBadge.textContent = `✨ ${result.total_clips} Clips Suggested`;
     videoMetaSection.classList.remove('hidden');
 
-    // Init YouTube Player
-    initYouTubePlayer(currentVideoId);
+    // Init Preview Player (YouTube IFrame for YouTube, HTML5 <video> for Facebook)
+    initPreviewPlayer(currentVideoId, currentVideoSource);
     playerSection.classList.remove('hidden');
 
     // Display Active Prompt Banner if focus prompt was used
@@ -499,6 +533,7 @@ function renderAnalysisResults(result) {
     // Render Clips
     renderClipsGrid();
     resultsSection.classList.remove('hidden');
+    handleFormatChange();
 }
 
 function renderClipsGrid() {
@@ -743,6 +778,31 @@ function attachClipCardListeners() {
     });
 }
 
+// Preview Player integration (YouTube IFrame or Local HTML5 <video> for Facebook)
+function initPreviewPlayer(videoId, source) {
+    if (playerCheckInterval) clearInterval(playerCheckInterval);
+
+    if (source !== 'youtube' && localVideoPlayer) {
+        if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') {
+            try { ytPlayer.pauseVideo(); } catch (e) {}
+        }
+        const ytEl = document.getElementById('yt-player');
+        if (ytEl) ytEl.classList.add('hidden');
+        localVideoPlayer.classList.remove('hidden');
+        localVideoPlayer.src = `/api/video/${encodeURIComponent(videoId)}/stream`;
+        localVideoPlayer.load();
+        return;
+    }
+
+    if (localVideoPlayer) {
+        localVideoPlayer.pause();
+        localVideoPlayer.classList.add('hidden');
+    }
+    const ytEl = document.getElementById('yt-player');
+    if (ytEl) ytEl.classList.remove('hidden');
+    initYouTubePlayer(videoId);
+}
+
 // YouTube Player integration
 function initYouTubePlayer(videoId) {
     if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
@@ -778,16 +838,23 @@ function initYouTubePlayer(videoId) {
 }
 
 function playClipSegment(clip) {
-    if (!ytPlayer || typeof ytPlayer.seekTo !== 'function') {
-        alert('Player is still loading. Please try again in a moment.');
-        return;
-    }
-
     activePreviewClip = clip;
     playerClipTag.textContent = `Previewing: "${clip.title}" (${clip.duration.toFixed(1)}s)`;
 
     // Scroll smoothly to player
     playerSection.scrollIntoView({ behavior: 'smooth', block: 'center' });
+
+    if (currentVideoSource !== 'youtube' && localVideoPlayer) {
+        localVideoPlayer.currentTime = clip.start_time;
+        localVideoPlayer.play().catch(err => console.warn('Local video play error:', err));
+        startPlaybackMonitoring(clip.end_time);
+        return;
+    }
+
+    if (!ytPlayer || typeof ytPlayer.seekTo !== 'function') {
+        alert('Player is still loading. Please try again in a moment.');
+        return;
+    }
 
     ytPlayer.seekTo(clip.start_time, true);
     ytPlayer.playVideo();
@@ -799,6 +866,17 @@ function startPlaybackMonitoring(endTime) {
     if (playerCheckInterval) clearInterval(playerCheckInterval);
 
     playerCheckInterval = setInterval(() => {
+        if (currentVideoSource !== 'youtube' && localVideoPlayer) {
+            const curTime = localVideoPlayer.currentTime || 0;
+            playerTimeDisplay.textContent = `${formatTime(curTime)} / ${formatTime(endTime)}`;
+            if (curTime >= endTime) {
+                localVideoPlayer.pause();
+                clearInterval(playerCheckInterval);
+                playerClipTag.textContent = 'Preview finished.';
+            }
+            return;
+        }
+
         if (!ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
 
         const curTime = ytPlayer.getCurrentTime();
@@ -939,9 +1017,51 @@ function escapeHtml(str) {
 // Export Operations
 function formatLabel(type) {
     if (type === 'shorts_vertical') return 'Shorts 9:16 (Blur BG)';
+    if (type === 'facecam_split') return 'Shorts 9:16 (Facecam Split)';
     if (type === 'crop_vertical') return 'Shorts 9:16 (Crop)';
     if (type === 'original') return 'Original 16:9';
     return type;
+}
+
+function handleFormatChange() {
+    if (!globalFormatSelect || !facecamSplitCard) return;
+    if (globalFormatSelect.value === 'facecam_split') {
+        facecamSplitCard.classList.remove('hidden');
+        checkFacecamAvailability();
+    } else {
+        facecamSplitCard.classList.add('hidden');
+    }
+}
+
+async function checkFacecamAvailability() {
+    if (!currentVideoId || !facecamStatusBadge) return;
+    const corner = facecamCornerSelect ? facecamCornerSelect.value : 'auto';
+    if (corner !== 'auto') {
+        facecamStatusBadge.className = 'badge-subtle badge-info';
+        facecamStatusBadge.textContent = `Manual Crop: ${corner.replace('_', ' ')}`;
+        return;
+    }
+
+    facecamStatusBadge.className = 'badge-subtle badge-muted';
+    facecamStatusBadge.textContent = 'Checking facecam...';
+    try {
+        const resp = await fetch(`/api/video/${currentVideoId}/detect-facecam?corner=${encodeURIComponent(corner)}`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data.video_available) {
+            facecamStatusBadge.className = 'badge-subtle badge-info';
+            facecamStatusBadge.textContent = 'Auto-detects on export';
+        } else if (data.detected) {
+            facecamStatusBadge.className = 'badge-subtle';
+            facecamStatusBadge.textContent = `Facecam Detected (${data.position_label.replace('_', ' ')})`;
+        } else {
+            facecamStatusBadge.className = 'badge-subtle badge-muted';
+            facecamStatusBadge.textContent = 'No PiP Facecam (will use Blur BG)';
+        }
+    } catch (e) {
+        facecamStatusBadge.className = 'badge-subtle badge-muted';
+        facecamStatusBadge.textContent = 'Auto-detects on export';
+    }
 }
 
 function openExportModal(titleText, statusMsg) {
@@ -984,6 +1104,8 @@ async function triggerClipExport(clip) {
     }
 
     const formatType = globalFormatSelect ? globalFormatSelect.value : 'shorts_vertical';
+    const facecamPlacement = facecamPlacementSelect ? facecamPlacementSelect.value : 'top';
+    const facecamCorner = facecamCornerSelect ? facecamCornerSelect.value : 'auto';
     const useLogo = enableLogoCheckbox ? enableLogoCheckbox.checked : false;
     const logoPos = logoPositionSelect ? logoPositionSelect.value : 'top_right';
     const logoOpacity = logoOpacitySelect ? parseFloat(logoOpacitySelect.value) : 0.9;
@@ -1011,6 +1133,8 @@ async function triggerClipExport(clip) {
                 end_time: clip.end_time,
                 title: clip.title,
                 format_type: formatType,
+                facecam_placement: facecamPlacement,
+                facecam_corner: facecamCorner,
                 use_logo: useLogo,
                 logo_position: logoPos,
                 logo_opacity: logoOpacity,
@@ -1031,9 +1155,12 @@ async function triggerClipExport(clip) {
         const logoMeta = data.has_logo ? ' • 🏷️ Logo' : '';
         const hookMeta = data.has_visual_hook ? ' • ✨ Visual Hook' : '';
         const capMeta = data.has_captions ? ' • 💬 Captions' : '';
+        const camMeta = data.facecam_detected
+            ? ` • 🎭 Facecam ${data.facecam_placement === 'bottom' ? 'Bottom' : 'Top'}`
+            : (data.requested_format === 'facecam_split' ? ' • ℹ️ No facecam found (Blur BG used)' : '');
         showExportSuccess({
             title: `✅ "${data.title || 'Clip'}" Exported!`,
-            meta: `Duration: ${data.duration}s • Size: ${data.size_mb} MB • Format: ${formatLabel(data.format_type)}${logoMeta}${hookMeta}${capMeta}`,
+            meta: `Duration: ${data.duration}s • Size: ${data.size_mb} MB • Format: ${formatLabel(data.format_type)}${camMeta}${logoMeta}${hookMeta}${capMeta}`,
             downloadUrl: data.download_url,
             fileName: data.file_name
         });
@@ -1056,6 +1183,8 @@ async function triggerBatchExport() {
     const targetClips = selectedClips.length > 0 ? selectedClips : currentClips;
     const clipIds = targetClips.map(c => c.id);
     const formatType = globalFormatSelect ? globalFormatSelect.value : 'shorts_vertical';
+    const facecamPlacement = facecamPlacementSelect ? facecamPlacementSelect.value : 'top';
+    const facecamCorner = facecamCornerSelect ? facecamCornerSelect.value : 'auto';
     const useLogo = enableLogoCheckbox ? enableLogoCheckbox.checked : false;
     const logoPos = logoPositionSelect ? logoPositionSelect.value : 'top_right';
     const logoOpacity = logoOpacitySelect ? parseFloat(logoOpacitySelect.value) : 0.9;
@@ -1078,6 +1207,8 @@ async function triggerBatchExport() {
             body: JSON.stringify({
                 video_id: currentVideoId,
                 format_type: formatType,
+                facecam_placement: facecamPlacement,
+                facecam_corner: facecamCorner,
                 clip_ids: clipIds,
                 use_logo: useLogo,
                 logo_position: logoPos,

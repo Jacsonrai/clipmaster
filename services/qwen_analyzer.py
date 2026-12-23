@@ -15,7 +15,7 @@ from config import (
     QWEN_MODEL,
 )
 from services.transcript_segmenter import TranscriptWindow
-from services.seo_generator import generate_clip_seo_metadata
+from services.seo_generator import _derive_clip_title, _sentence_candidates_from_transcript, generate_clip_seo_metadata
 from utils.json_parser import extract_json_from_text
 
 logger = logging.getLogger(__name__)
@@ -93,6 +93,7 @@ def analyze_transcript_windows(
     model_name: Optional[str] = None,
     min_duration: float = MIN_CLIP_DURATION,
     max_duration: float = MAX_CLIP_DURATION,
+    language: Optional[str] = None,
     progress_cb: Optional[Any] = None,
 ) -> List[Dict[str, Any]]:
     """
@@ -146,6 +147,7 @@ def analyze_transcript_windows(
             min_duration=min_duration,
             max_duration=max_duration,
             custom_prompt=custom_prompt,
+            language=language,
         )
         if window_candidates:
             logger.info(f"Window {idx} identified {len(window_candidates)} potential clips")
@@ -194,6 +196,7 @@ def _call_qwen_for_window(
     min_duration: float,
     max_duration: float,
     custom_prompt: Optional[str] = None,
+    language: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Sends a single transcript window to Qwen via Ollama with optional user focus criteria."""
     user_focus_instruction = ""
@@ -206,6 +209,24 @@ def _call_qwen_for_window(
             "- If a moment matches the user's prompt, highlight why in the 'reason' field and rate viral_score highly.\n"
         )
 
+    lang_code = (language or "").strip().lower()
+    has_devanagari = any("\u0900" <= ch <= "\u097F" for ch in (window.formatted_text or ""))
+    language_instruction = ""
+    if lang_code == "ne" or has_devanagari:
+        language_instruction = (
+            "\nMULTILINGUAL / NEPALI TRANSCRIPT INSTRUCTIONS:\n"
+            "- The spoken transcript is in Nepali (Devanagari script or mixed Nepali/English).\n"
+            "- Understand the Nepali dialogue accurately when identifying hooks, punchlines, and viral moments.\n"
+            "- Keep the 'hook' faithful to the spoken line in the transcript (Nepali Devanagari is welcome).\n"
+            "- Write clear, specific 'title', 'best_title', and 'search_keywords' matching the video's language/audience.\n"
+        )
+    elif lang_code and lang_code != "en":
+        language_instruction = (
+            f"\nMULTILINGUAL TRANSCRIPT INSTRUCTIONS:\n"
+            f"- The spoken transcript is in language '{lang_code}'. Understand the dialogue in its native language "
+            "and keep quotes/hooks faithful to the spoken transcript.\n"
+        )
+
     system_prompt = (
         "You are an expert viral video editor specializing in YouTube Shorts, TikTok, and Reels.\n"
         "Your task is to analyze timestamped transcript segments and identify the most engaging, self-contained moments.\n\n"
@@ -216,7 +237,8 @@ def _call_qwen_for_window(
         "- High-CTR 'best_title': An irresistible, catchy, viral YouTube Shorts title (use power words, curiosity, or punchy phrasing)\n"
         "- 'search_keywords': A list of 5 to 8 frequently searched YouTube search terms, SEO keywords, and tags relevant to this clip's topic\n"
         "- Strong ending punchline or conclusion\n"
-        f"{user_focus_instruction}\n"
+        f"{user_focus_instruction}"
+        f"{language_instruction}\n"
         "AVOID:\n"
         "- Long introductions, silence, repetitive statements\n"
         "- Incomplete thoughts cut mid-sentence\n"
@@ -225,25 +247,27 @@ def _call_qwen_for_window(
         f"- Minimum duration: {min_duration} seconds\n"
         f"- Preferred duration: {PREF_CLIP_DURATION_MIN} to {PREF_CLIP_DURATION_MAX} seconds\n"
         f"- Maximum duration: {max_duration} seconds\n\n"
-        "CRITICAL RULE: All start_time and end_time values MUST correspond strictly to the actual transcript seconds shown in the input.\n"
-        "Do NOT invent timestamps.\n\n"
+        "CRITICAL RULES:\n"
+        "- All start_time and end_time values MUST correspond strictly to the actual transcript seconds shown in the input. Do NOT invent timestamps.\n"
+        "- Every clip's 'title', 'best_title', and 'hook' MUST be unique and specifically describe the exact event, quote, or scenario in THAT clip.\n"
+        "- NEVER copy placeholder text, the video title, or the user's prompt text verbatim as the clip title.\n\n"
         "OUTPUT FORMAT: Return ONLY valid JSON with no markdown wrapping:\n"
         "{\n"
         '  "clips": [\n'
         "    {\n"
-        '      "start_time": 135.5,\n'
-        '      "end_time": 178.2,\n'
-        '      "title": "A surprising discovery",\n'
-        '      "best_title": "The Secret Hack That Changes EVERYTHING 🤯",\n'
-        '      "search_keywords": ["viral tips", "how to grow fast", "content creation secrets", "youtube shorts strategy", "shorts algorithm"],\n'
-        '      "hook": "You won\'t believe what happened next",\n'
-        '      "description": "A short explanation of this moment",\n'
-        '      "viral_score": 92,\n'
-        '      "category": "Educational",\n'
-        '      "reason": "Strong curiosity and self-contained explanation",\n'
-        '      "opening_quality": 9,\n'
-        '      "engagement_quality": 9,\n'
-        '      "standalone_quality": 10\n'
+        '      "start_time": <float_seconds>,\n'
+        '      "end_time": <float_seconds>,\n'
+        '      "title": "<3 to 7 word specific title describing THIS clip scenario>",\n'
+        '      "best_title": "<catchy unique YouTube Shorts title about THIS exact moment>",\n'
+        '      "search_keywords": ["<topic keyword 1>", "<action keyword 2>", "<name or game keyword 3>", "<keyword 4>", "<keyword 5>"],\n'
+        '      "hook": "<exact attention-grabbing quote or moment from the start of THIS clip>",\n'
+        '      "description": "<1 sentence summarizing what happens in THIS clip>",\n'
+        '      "viral_score": <number 0-100>,\n'
+        '      "category": "<Comedy | Shock | Gaming | Drama | Educational | Reaction | Story>",\n'
+        '      "reason": "<why THIS specific moment works as a standalone Short>",\n'
+        '      "opening_quality": <number 0-10>,\n'
+        '      "engagement_quality": <number 0-10>,\n'
+        '      "standalone_quality": <number 0-10>\n'
         "    }\n"
         "  ]\n"
         "}"
@@ -319,10 +343,16 @@ def _analyze_window_heuristic(
         prompt_keywords = [w for w in raw_words if len(w) > 2 and w not in STOP_WORDS]
 
     hook_keywords = [
+        # English hooks
         "secret", "never", "always", "shocking", "truth", "why", "how to", "mistake",
         "crazy", "amazing", "believe", "actually", "hidden", "discover", "stop", "first",
         "best", "worst", "lesson", "realize", "problem", "solution", "trick", "warning",
-        "funny", "laugh", "hilarious", "quote", "reaction", "insane"
+        "funny", "laugh", "hilarious", "quote", "reaction", "insane",
+        # Nepali (Devanagari & Romanized) hooks
+        "रहस्य", "कहिल्यै", "सधैं", "सत्य", "किन", "कसरी", "गल्ती", "अचम्म",
+        "पत्याउनु", "सबैभन्दा", "चेतावनी", "रमाइलो", "हासो", "महत्त्वपूर्ण", "नियम",
+        "सफलता", "पैसा", "खास", "पक्का", "खतरनाक", "आश्चर्य", "उपाय", "समस्या",
+        "rahasya", "kasari", "kinaki", "sachai", "galti", "ramailo", "ekdam", "niyam",
     ]
 
     candidates = []
@@ -370,13 +400,22 @@ def _analyze_window_heuristic(
                 )
 
                 if viral_score >= 68.0:
-                    title = first_sentence[:50] + ("..." if len(first_sentence) > 50 else "")
+                    hook_cands = _sentence_candidates_from_transcript(full_chunk_text)
+                    hook_line = hook_cands[0][:100] if hook_cands else first_sentence[:100]
+                    title = _derive_clip_title(
+                        raw_title="",
+                        hook=hook_line,
+                        transcript_text=full_chunk_text,
+                        video_title=video_title,
+                        custom_prompt=custom_prompt or "",
+                    )
                     best_title, search_kws = generate_clip_seo_metadata(
-                        title=title or f"Highlight from {video_title[:30]}",
-                        hook=first_sentence[:100],
+                        title=title,
+                        hook=hook_line,
                         transcript_text=full_chunk_text,
                         video_title=video_title,
                         category="Highlight",
+                        custom_prompt=custom_prompt or "",
                     )
                     reason_text = (
                         f"Matches user focus topic ({prompt_match_count} keywords matched). Strong narrative flow ({duration:.1f}s)"
@@ -386,10 +425,10 @@ def _analyze_window_heuristic(
                     candidates.append({
                         "start_time": seg_start,
                         "end_time": seg_end,
-                        "title": title or f"Highlight from {video_title[:30]}",
+                        "title": title,
                         "best_title": best_title,
                         "search_keywords": search_kws,
-                        "hook": first_sentence[:100],
+                        "hook": hook_line,
                         "description": full_chunk_text[:180] + "...",
                         "viral_score": viral_score,
                         "category": "Highlight",

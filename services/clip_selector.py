@@ -15,7 +15,7 @@ from config import (
 )
 from models.clip import AnalysisResult, ClipItem, FullTranscript, VideoMetadata
 from services.qwen_analyzer import analyze_transcript_windows
-from services.seo_generator import generate_clip_seo_metadata
+from services.seo_generator import generate_clip_seo_metadata, repair_clips_titles
 from services.timestamp_validator import validate_and_snap_clip
 from services.transcript_segmenter import create_semantic_windows
 
@@ -58,21 +58,11 @@ def select_and_rank_clips(
 
                 if cached_prompt == req_prompt:
                     vid_title = data.get("metadata", {}).get("title", metadata.title)
-                    modified = False
-                    for c in data.get("clips", []):
-                        if not c.get("best_title") or not c.get("search_keywords"):
-                            b_title, s_kws = generate_clip_seo_metadata(
-                                title=c.get("title", ""),
-                                hook=c.get("hook", ""),
-                                transcript_text=c.get("transcript_text", ""),
-                                video_title=vid_title,
-                                category=c.get("category", "General"),
-                            )
-                            if not c.get("best_title"):
-                                c["best_title"] = b_title
-                            if not c.get("search_keywords"):
-                                c["search_keywords"] = s_kws
-                            modified = True
+                    modified = repair_clips_titles(
+                        data.get("clips", []),
+                        video_title=vid_title,
+                        custom_prompt=req_prompt,
+                    )
 
                     if modified:
                         with open(analysis_file, "w", encoding="utf-8") as fw:
@@ -107,6 +97,7 @@ def select_and_rank_clips(
         model_name=model_name or QWEN_MODEL,
         min_duration=min_duration,
         max_duration=max_duration,
+        language=transcript.language,
         progress_cb=progress_cb,
     )
 
@@ -122,6 +113,8 @@ def select_and_rank_clips(
             min_duration=min_duration,
             max_duration=max_duration,
             video_duration=metadata.duration,
+            video_title=metadata.title,
+            custom_prompt=custom_prompt or "",
         )
         if valid_clip:
             validated_clips.append(valid_clip)
@@ -148,20 +141,14 @@ def select_and_rank_clips(
     # Select top 5-10 clips
     final_clips = ranked_clips[: max(5, min(top_k, 10))]
 
-    # Ensure all final clips have rich best_title and search_keywords
-    for clip in final_clips:
-        if not clip.best_title or not clip.search_keywords:
-            b_title, s_kws = generate_clip_seo_metadata(
-                title=clip.title,
-                hook=clip.hook,
-                transcript_text=clip.transcript_text,
-                video_title=metadata.title,
-                category=clip.category,
-            )
-            if not clip.best_title:
-                clip.best_title = b_title
-            if not clip.search_keywords:
-                clip.search_keywords = s_kws
+    # Ensure every clip has a unique, scenario-appropriate title, best_title, hook, and keywords
+    clip_dicts = [c.model_dump() for c in final_clips]
+    repair_clips_titles(
+        clip_dicts,
+        video_title=metadata.title,
+        custom_prompt=custom_prompt or "",
+    )
+    final_clips = [ClipItem(**cd) for cd in clip_dicts]
 
     result = AnalysisResult(
         video_id=video_id,

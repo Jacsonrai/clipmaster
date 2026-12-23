@@ -14,10 +14,29 @@ from config import (
     FFMPEG_PATH,
     TRANSCRIPTS_DIR,
 )
+from services.facecam_detector import detect_facecam_cached, detect_facecam_region
 from utils.ffmpeg_utils import has_video_stream, render_clip_video
 from utils.visual_hook_ass import generate_clip_ass_file
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_video_url(video_id: str, url: Optional[str] = None) -> str:
+    """Resolves the source URL for a video_id (supports YouTube & Facebook via cached metadata)."""
+    if url and "://" in url:
+        return url
+    import json
+    for path in (CACHE_DIR / f"{video_id}_meta.json", ANALYSES_DIR / f"{video_id}.json"):
+        if path.exists():
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                found_url = data.get("url") or data.get("metadata", {}).get("url")
+                if found_url and "://" in found_url:
+                    return found_url
+            except Exception:
+                pass
+    return f"https://www.youtube.com/watch?v={video_id}"
 
 
 def ensure_video_source(video_id: str, url: Optional[str] = None) -> Path:
@@ -42,7 +61,7 @@ def ensure_video_source(video_id: str, url: Optional[str] = None) -> Path:
                 logger.info(f"Candidate {candidate} has no video stream (audio-only). Skipping.")
 
     # Video needs to be downloaded
-    target_url = url or f"https://www.youtube.com/watch?v={video_id}"
+    target_url = _resolve_video_url(video_id, url=url)
     output_template = str(DOWNLOADS_DIR / f"{video_id}_video.%(ext)s")
     logger.info(f"Downloading video source for {video_id} from {target_url}...")
 
@@ -117,10 +136,16 @@ def export_clip(
     hook_accent_color: str = "yellow",
     hook_duration: float = 3.8,
     use_captions: bool = False,
+    facecam_placement: str = "top",
+    facecam_corner: str = "auto",
 ) -> Dict[str, Any]:
     """
     Exports a single clip to MP4 using FFmpeg.
-    Supported format_types: 'shorts_vertical' (9:16 blurred bg), 'crop_vertical' (9:16 crop), 'original' (16:9).
+    Supported format_types:
+      - 'shorts_vertical' (9:16 blurred bg)
+      - 'crop_vertical' (9:16 crop)
+      - 'facecam_split' (9:16 split screen: streamer facecam top/bottom + gameplay)
+      - 'original' (16:9)
     Optionally overlays active watermark logo, kinetic Visual Hook text, and/or dynamic spoken captions.
     """
     if end_time <= start_time:
@@ -128,13 +153,47 @@ def export_clip(
 
     video_source = ensure_video_source(video_id, url=video_url)
 
+    # Detect streamer facecam if split-screen mode requested
+    effective_format = format_type
+    facecam_detected = False
+    cam_rect = None
+    video_dims = None
+    facecam_box_info = None
+    clean_placement = "bottom" if (facecam_placement or "").lower() == "bottom" else "top"
+
+    if format_type == "facecam_split":
+        cam_info = detect_facecam_region(
+            video_path=str(video_source),
+            start_time=start_time,
+            end_time=end_time,
+            corner_override=facecam_corner or "auto",
+        )
+        # For short clips or borderline detections, cross-check whole video (streamer cam position is steady)
+        if (facecam_corner or "auto") == "auto" and (not cam_info.detected or cam_info.confidence < 0.92):
+            full_info = detect_facecam_region(
+                video_path=str(video_source),
+                corner_override="auto",
+            )
+            if full_info.detected and full_info.confidence > cam_info.confidence:
+                cam_info = full_info
+        if cam_info.detected and cam_info.width > 0 and cam_info.height > 0:
+            facecam_detected = True
+            cam_rect = (cam_info.x, cam_info.y, cam_info.width, cam_info.height)
+            video_dims = (cam_info.video_width, cam_info.video_height)
+            facecam_box_info = cam_info.to_dict()
+        else:
+            # No streamer facecam available -> fallback to 9:16 Blur BG
+            logger.info(f"No facecam detected for {video_id}/{clip_id}; falling back to shorts_vertical")
+            effective_format = "shorts_vertical"
+
     # Sanitize title for filename
     clean_title = re.sub(r"[^\w\-]", "_", title or "clip")[:30].strip("_") or "clip"
     clean_clip_id = clip_id.replace("clip_", "")[:8]
     logo_tag = "_logo" if use_logo and ACTIVE_LOGO_PATH.exists() else ""
     hook_tag = "_hook" if use_visual_hook else ""
     cap_tag = "_cap" if use_captions else ""
-    filename = f"{clean_title}_{clean_clip_id}_{format_type}{logo_tag}{hook_tag}{cap_tag}.mp4"
+    cam_tag = f"_cam_{clean_placement}" if effective_format == "facecam_split" else ""
+    filename = f"{clean_title}_{clean_clip_id}_{effective_format}{cam_tag}{logo_tag}{hook_tag}{cap_tag}.mp4"
     output_path = EXPORTS_DIR / filename
 
     resolved_logo = str(ACTIVE_LOGO_PATH) if use_logo and ACTIVE_LOGO_PATH.exists() else None
@@ -144,10 +203,10 @@ def export_clip(
     if use_visual_hook or use_captions:
         clip_meta = _lookup_clip_metadata(video_id, clip_id)
         transcript_path = TRANSCRIPTS_DIR / f"{video_id}.json"
-        ass_file_path = EXPORTS_DIR / f".tmp_{clean_clip_id}_{format_type}.ass"
+        ass_file_path = EXPORTS_DIR / f".tmp_{clean_clip_id}_{effective_format}.ass"
         generate_clip_ass_file(
             output_ass_path=ass_file_path,
-            format_type=format_type,
+            format_type=effective_format,
             clip_duration=end_time - start_time,
             use_visual_hook=use_visual_hook,
             hook_text=hook_text,
@@ -160,11 +219,13 @@ def export_clip(
             transcript_path=transcript_path if transcript_path.exists() else None,
             clip_start=start_time,
             clip_end=end_time,
+            facecam_placement=clean_placement,
         )
 
     logger.info(
         f"Starting export for clip {clip_id} ({start_time}s to {end_time}s) "
-        f"[logo={bool(resolved_logo)}, hook={use_visual_hook}, captions={use_captions}] -> {output_path.name}"
+        f"[format={effective_format}, facecam={facecam_detected}/{clean_placement}, "
+        f"logo={bool(resolved_logo)}, hook={use_visual_hook}, captions={use_captions}] -> {output_path.name}"
     )
     try:
         success = render_clip_video(
@@ -172,11 +233,14 @@ def export_clip(
             output_path=str(output_path),
             start_time=start_time,
             end_time=end_time,
-            format_type=format_type,
+            format_type=effective_format,
             logo_path=resolved_logo,
             logo_position=logo_position,
             logo_opacity=logo_opacity,
             ass_path=str(ass_file_path) if ass_file_path else None,
+            cam_rect=cam_rect,
+            video_dims=video_dims,
+            facecam_placement=clean_placement,
         )
     finally:
         if ass_file_path and ass_file_path.exists():
@@ -200,7 +264,11 @@ def export_clip(
         "download_url": f"/api/clips/download/{filename}",
         "duration": duration,
         "size_mb": file_size_mb,
-        "format_type": format_type,
+        "format_type": effective_format,
+        "requested_format": format_type,
+        "facecam_detected": facecam_detected,
+        "facecam_placement": clean_placement if facecam_detected else None,
+        "facecam_box": facecam_box_info,
         "has_logo": bool(resolved_logo),
         "has_visual_hook": bool(use_visual_hook),
         "has_captions": bool(use_captions),
@@ -218,6 +286,8 @@ def export_batch_clips(
     hook_accent_color: str = "yellow",
     hook_duration: float = 3.8,
     use_captions: bool = False,
+    facecam_placement: str = "top",
+    facecam_corner: str = "auto",
 ) -> Dict[str, Any]:
     """
     Exports multiple clips and creates a .zip archive for one-click downloading.
@@ -257,6 +327,8 @@ def export_batch_clips(
             hook_accent_color=hook_accent_color,
             hook_duration=hook_duration,
             use_captions=use_captions,
+            facecam_placement=facecam_placement,
+            facecam_corner=facecam_corner,
         )
         exported.append(res)
 

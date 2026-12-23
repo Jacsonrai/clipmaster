@@ -149,6 +149,9 @@ def render_clip_video(
     logo_position: str = "top_right",
     logo_opacity: float = 0.9,
     ass_path: Optional[str] = None,
+    cam_rect: Optional[tuple] = None,
+    video_dims: Optional[tuple] = None,
+    facecam_placement: str = "top",
     timeout: int = 300,
 ) -> bool:
     """
@@ -156,6 +159,7 @@ def render_clip_video(
     Supported format_types:
       - 'shorts_vertical': 1080x1920 9:16 with blurred video background and centered sharp 16:9 video
       - 'crop_vertical': 1080x1920 9:16 center-cropped video
+      - 'facecam_split': 1080x1920 9:16 split screen (streamer facecam on top/bottom + gameplay on the other)
       - 'original': Original aspect ratio trimmed video
     Optionally overlays a watermark logo and/or burns an ASS subtitle file (Visual Hook & Captions).
     """
@@ -169,7 +173,7 @@ def render_clip_video(
     logo_opacity = max(0.1, min(1.0, float(logo_opacity or 0.9)))
 
     # Determine positioning coordinates
-    if format_type in ["shorts_vertical", "crop_vertical"]:
+    if format_type in ["shorts_vertical", "crop_vertical", "facecam_split"]:
         positions = {
             "top_right": "W-w-40:40",
             "top_left": "40:40",
@@ -199,7 +203,61 @@ def render_clip_video(
     if has_logo:
         cmd.extend(["-i", logo_path])
 
-    if format_type == "shorts_vertical":
+    if format_type == "facecam_split" and cam_rect and len(cam_rect) == 4:
+        cx, cy, cw, ch = [int(v) for v in cam_rect]
+        cam_h = 820
+        play_h = 1100
+
+        # Shift gameplay horizontal crop away from the cam box so the cam isn't duplicated
+        play_crop_x = "(iw-1080)/2"
+        if video_dims and video_dims[0] > 0:
+            vw = float(video_dims[0])
+            cam_center_x = cx + cw / 2.0
+            if cam_center_x < vw * 0.45:
+                cam_right_norm = min(0.48, (cx + cw) / vw)
+                play_crop_x = f"min(iw-1080,max((iw-1080)/2,iw*{cam_right_norm:.4f}))"
+            elif cam_center_x > vw * 0.55:
+                cam_left_norm = max(0.52, cx / vw)
+                play_crop_x = f"max(0,min((iw-1080)/2,iw*{cam_left_norm:.4f}-1080))"
+
+        cam_chain = (
+            f"[0:v]crop={cw}:{ch}:{cx}:{cy},"
+            f"scale=1080:{cam_h}:force_original_aspect_ratio=increase,"
+            f"crop=1080:{cam_h},setsar=1[cam];"
+        )
+        play_chain = (
+            f"[0:v]scale=1080:{play_h}:force_original_aspect_ratio=increase,"
+            f"crop=1080:{play_h}:x='{play_crop_x}':y='(ih-{play_h})/2',setsar=1[play];"
+        )
+        if facecam_placement == "bottom":
+            seam_y = play_h - 2
+            stack_chain = (
+                f"[play][cam]vstack=inputs=2,"
+                f"drawbox=x=0:y={seam_y}:w=1080:h=4:color=black@0.85:t=fill"
+            )
+        else:
+            seam_y = cam_h - 2
+            stack_chain = (
+                f"[cam][play]vstack=inputs=2,"
+                f"drawbox=x=0:y={seam_y}:w=1080:h=4:color=black@0.85:t=fill"
+            )
+
+        if has_logo:
+            filter_str = (
+                cam_chain + play_chain + stack_chain + "[base];"
+                f"[1:v]scale={logo_scale}:-1,format=rgba,colorchannelmixer=aa={logo_opacity:.2f}[logo];"
+                f"[base][logo]overlay={pos_expr}[vpre]"
+            )
+        else:
+            filter_str = cam_chain + play_chain + stack_chain + "[vpre]"
+
+        if has_ass:
+            filter_str += f";[vpre]{ass_filter}[v]"
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+        else:
+            filter_str = filter_str.replace("[vpre]", "[v]")
+            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
+    elif format_type in ("shorts_vertical", "facecam_split"):
         if has_logo:
             filter_str = (
                 "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];"
